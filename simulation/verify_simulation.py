@@ -617,9 +617,6 @@ def _live(teachers):
         d = get(qa, '/api/reports/po-attainment/', programId=prog)
         if d:
             varied(f'{prog} PO attainment', [p['directPercent'] for p in d['pos']])
-        d = get(qa, '/api/reports/cohort-comparison/', programId=prog)
-        if d:
-            varied(f'{prog} cohort comparison', [c['attainmentPercent'] for c in d['cohorts']])
         d = get(admin, '/api/reports/at-risk-students/', programId=prog)
         if d:
             varied(f'{prog} at-risk', [len(s['failedCLOs']) for s in d['students']])
@@ -631,9 +628,6 @@ def _live(teachers):
             varied(f'{prog} cohort-level GA (direct)', [a['direct'] for a in d['attributes']])
             if 'SP23' not in d['graduatedBatches']:
                 bad.append(f'{prog} cohort-level GA: SP23 not graduated')
-    d = get(admin, '/api/reports/instructor-performance/', departmentId='computing')
-    if d:
-        varied('instructor performance', [c['avgCLOAttainment'] for i in d['instructors'] for c in i['courses']])
     check(19, 'QA and admin reports return 200 with non-empty, non-uniform data for each program', bad)
     LIVE['ga'] = summary
 

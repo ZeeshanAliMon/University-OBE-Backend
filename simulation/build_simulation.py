@@ -80,8 +80,17 @@ TOP_CAP = 1.2                # ability above this counts half
 # How hard each GA's CLOs are, relative to the course: analysis and design are where
 # students struggle most; teamwork, ethics and communication tasks score higher.
 GA_ADJ = {1: -0.02, 2: -0.04, 3: -0.06, 4: -0.05, 5: -0.03, 6: 0.03, 7: 0.02, 8: 0.02, 9: 0.03, 10: -0.04}
-GA_STUDENT_SD = 0.15         # a student's lasting strength or weakness in each GA
+GA_STUDENT_SD = 0.2         # a student's lasting strength or weakness in each GA
 GA_SCALE = 6.0
+# GAs a student never got in a course: likelier for weaker students. That GA's
+# questions drop by MISS_DROP; the others make it up, so totals don't move.
+MISS_BASE = 0.0
+MISS_WEAK = 0.8
+MISS_DROP = 0.45
+MISS_SLOPE = 3.5         # strong students almost never miss one
+# A GA's topics that went badly for a whole section (rushed, poorly taught, a hard paper).
+P_BAD_CLO = 0.15
+BAD_CLO_DROP = 0.6
 RETAKE_BONUS = {1: 0.0, 2: 0.6, 3: 1.0, 4: 1.2}
 
 # Academic probation: a CGPA below 2.00 limits the next term to 15 credit hours,
@@ -564,6 +573,13 @@ class Simulation:
         _g = sum(ga_eff[c] * clo_share[c] for c in clo_share) / tot_share
         for c in clo_share:
             clo_eff[c] += ga_eff[c] - _g
+        clo_ga = {c: o['clos'][c - 1]['ga'] for c in clo_share}
+        if len(set(clo_ga.values())) > 1 and rng.random() < P_BAD_CLO:
+            bad = rng.choice(sorted(set(clo_ga.values())))
+            bad_eff = {c: (-BAD_CLO_DROP if clo_ga[c] == bad else 0.0) for c in clo_share}
+            _b = sum(bad_eff[c] * clo_share[c] for c in clo_share) / tot_share
+            for c in clo_share:
+                clo_eff[c] += bad_eff[c] - _b
         q_eff = {}
         for u in off['units']:
             for q in u['questions']:
@@ -593,6 +609,13 @@ class Simulation:
             graw = {c: GA_STUDENT_SD * s.ga_aff[o['clos'][c - 1]['ga']] for c in clo_share}
             gmean = sum(graw[c] * clo_share[c] for c in clo_share) / tot_share
             sclo = {c: sclo[c] + graw[c] - gmean for c in sclo}
+            if len(set(clo_ga.values())) > 1:
+                p_miss = MISS_BASE + MISS_WEAK * sigmoid(-MISS_SLOPE * a)
+                missed = {g for g in set(clo_ga.values()) if rng.random() < p_miss}
+                miss = {c: (-MISS_DROP if clo_ga[c] in missed else 0.0) for c in clo_share}
+                if any(miss.values()) and not all(miss.values()):
+                    mmean = sum(miss[c] * clo_share[c] for c in clo_share) / tot_share
+                    sclo = {c: sclo[c] + miss[c] - mmean for c in sclo}
             marks = {}
             for u in off['units']:
                 if st == 'withdrawn' and u['date'] >= off['mid_start']:

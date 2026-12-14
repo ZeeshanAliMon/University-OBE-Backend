@@ -137,6 +137,20 @@ def _offerings_in_semester(qs, program, semester):
     )
 
 
+def _current_semester_offerings(qs, program, semester, academic_year=''):
+    """
+    A semester filter on a report means the students in that semester now: its
+    courses in the program's current term, not every batch's past run of them.
+    An academicYear given with it picks that term instead.
+    """
+    qs = _offerings_in_semester(qs, program, semester)
+    if academic_year:
+        return qs
+    terms = InstructorCourse.objects.filter(program=program).values_list('academic_year', flat=True).distinct()
+    current = max(terms, key=_term_sort_key, default=None)
+    return qs.filter(academic_year=current) if current else qs
+
+
 def prefetch_instructor_course(qs):
     """Standard prefetch set for InstructorCourse querysets.
 
@@ -3929,7 +3943,7 @@ class COAttainmentSummaryView(APIView):
             'obe_questions',
         )
         if semester:
-            ic_qs = _offerings_in_semester(ic_qs, program, semester)
+            ic_qs = _current_semester_offerings(ic_qs, program, semester, request.query_params.get('academicYear', '').strip())
         # Also support filtering by academicYear query param
         academic_year_param = request.query_params.get('academicYear', '').strip()
         if academic_year_param:
@@ -4208,7 +4222,7 @@ class AtRiskStudentsView(APIView):
 
         ic_qs = InstructorCourse.objects.filter(program=program)
         if semester:
-            ic_qs = _offerings_in_semester(ic_qs, program, semester)
+            ic_qs = _current_semester_offerings(ic_qs, program, semester, request.query_params.get('academicYear', '').strip())
         academic_year_param = request.query_params.get('academicYear', '').strip()
         if academic_year_param:
             ic_qs = ic_qs.filter(academic_year__iexact=academic_year_param)

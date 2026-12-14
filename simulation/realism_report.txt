@@ -5,75 +5,75 @@ REALISM REPORT
 
 Per term (targets: section averages 63-75%, 0-4 repeaters per section)
 term         sections students  enrol retakes   W  abs drop  avg p10  median   p90 rep>4
-Spring-2023        27       55    495       0   1    0    4     70.5    75.8  81.4     0
-Fall-2023          51      112    956      25   7    3    6     70.1    75.5  80.4     0
-Spring-2024        74      162   1325      55   9    3    2     70.8    74.1  79.9     3
-Fall-2024          98      228   1861     103  10    8    5     69.0    74.8  80.3     2
-Spring-2025       119      279   2214     171  12    7    7     69.0    73.5  79.9    11
-Fall-2025         142      338   2619     194  26   12    3     68.9    74.3  80.8    12
-Spring-2026       159      389   2949     260  26    8    3     68.1    73.7  80.5    18
-Fall-2026         174      448   3249     285  29   11    0     71.7    76.1  85.7    21
-Withdrawn 0.77% (target 0.5-1%), absent 0.33% (target 0.2-0.4%), dropouts 30 of 478 students
+Spring-2023        27       55    495       0   1    0    4     67.9    75.7  80.1     0
+Fall-2023          51      112    952      32   7    2    6     68.6    73.9  79.4     0
+Spring-2024        74      162   1332      75  12    2    2     69.6    74.2  79.4     5
+Fall-2024          98      228   1870     111  12    4    5     68.6    73.1  80.8     5
+Spring-2025       119      279   2239     179  11    7    7     67.9    73.2  78.9    11
+Fall-2025         142      338   2651     221  26   12    3     68.1    73.6  79.4    13
+Spring-2026       159      389   2950     289  23    8    3     67.9    72.9  79.6    19
+Fall-2026         174      448   3281     306  32   12    0     68.8    75.2  86.3    26
+Withdrawn 0.79% (target 0.5-1%), absent 0.30% (target 0.2-0.4%), dropouts 30 of 478 students
 
 Grade distribution (targets theory A 8-14 B+ 12-18 B 18-24 C+ 18-24 C 14-20 F 6-12; hard F 12-20; easy F 0-4; labs F 1-5)
-  theory        n=9044  A: 10.4 B+: 15.6 B: 20.4 C+: 21.9 C: 19.0 F: 11.9 W:  0.7
-  normal        n=5269  A:  8.4 B+: 14.7 B: 20.0 C+: 22.9 C: 21.0 F: 12.3 W:  0.6
-  hard          n=2497  A:  7.4 B+: 13.3 B: 17.9 C+: 22.9 C: 21.5 F: 16.2 W:  0.8
-  easy          n=1278  A: 24.5 B+: 23.4 B: 27.2 C+: 16.1 C:  5.9 F:  2.2 W:  0.6
-  lab           n=7092  A: 11.6 B+: 23.9 B: 28.2 C+: 22.7 C: 10.0 F:  2.7 W:  0.8
-  program BSCS  n=3985  A:  9.1 B+: 17.6 B: 23.1 C+: 22.4 C: 17.2 F:  9.7 W:  0.8
-  program BSAI  n=4346  A: 10.0 B+: 17.7 B: 23.7 C+: 23.2 C: 16.0 F:  8.7 W:  0.7
-  program BSSE  n=4259  A: 13.1 B+: 18.5 B: 21.0 C+: 20.8 C: 16.3 F:  9.6 W:  0.7
+  theory        n=9094  A:  9.5 B+: 15.2 B: 19.0 C+: 22.3 C: 20.4 F: 12.9 W:  0.7
+  normal        n=5286  A:  7.5 B+: 14.7 B: 18.5 C+: 23.3 C: 21.9 F: 13.4 W:  0.6
+  hard          n=2529  A:  7.2 B+: 12.6 B: 17.7 C+: 21.9 C: 22.7 F: 16.8 W:  1.0
+  easy          n=1279  A: 22.4 B+: 22.2 B: 23.8 C+: 18.8 C:  9.3 F:  2.9 W:  0.6
+  lab           n=7114  A: 11.0 B+: 21.4 B: 26.2 C+: 24.3 C: 12.7 F:  3.8 W:  0.7
+  program BSCS  n=3984  A:  8.5 B+: 16.2 B: 22.9 C+: 22.7 C: 18.3 F: 10.7 W:  0.7
+  program BSAI  n=4372  A:  9.4 B+: 17.0 B: 21.2 C+: 23.2 C: 18.4 F: 10.1 W:  0.8
+  program BSSE  n=4295  A: 11.9 B+: 17.5 B: 19.2 C+: 22.6 C: 18.0 F: 10.2 W:  0.7
 
 CLO attainment per CLO-offering: share of graded students scoring >= 50% on the CLO
   (targets: mostly 65-90%; 8-12% of pairs below 60%; a handful below 50%)
-  0-50%: 3.3%  50-60%: 3.6%  60-65%: 3.1%  65-90%: 39.8%  90-100%: 50.1%  (n=3080)
+  0-50%: 5.1%  50-60%: 4.9%  60-65%: 3.4%  65-90%: 41.9%  90-100%: 44.7%  (n=3080)
   Lowest 15 CLO-offerings:
-      0.0%  CSC435  BSCS  Fall-2026   CLO-4  n=8   Evaluate the performance, security and usability of mobile a
-      9.5%  CMC261L BSAI  Fall-2026   CLO-2  n=21  Configure LANs, IP addressing, routing and common network se
-     11.8%  CMC491  BSAI  Spring-2026 CLO-3  n=17  Specify requirements and design the system architecture, dat
-     13.0%  GER122  BSAI  Fall-2025   CLO-3  n=23  Locate, evaluate, paraphrase and cite sources in APA style t
-     14.3%  GER261  BSSE  Spring-2026 CLO-2  n=21  Apply planning and decision-making techniques, such as SWOT 
-     18.8%  GER122  BSCS  Fall-2024   CLO-3  n=16  Locate, evaluate, paraphrase and cite sources in APA style t
-     19.0%  GER122  BSCS  Fall-2026   CLO-3  n=21  Locate, evaluate, paraphrase and cite sources in APA style t
-     19.0%  MTE111  BSCS  Fall-2026   CLO-3  n=21  Analyze extrema of functions of several variables using crit
-     20.0%  AIC364  BSAI  Spring-2026 CLO-3  n=5   Develop speech recognition systems using statistical and neu
-     20.0%  MTE221  BSCS  Fall-2025   CLO-3  n=15  Gather, evaluate and cite information independently to prepa
-     20.0%  GER151  BSSE  Spring-2025 CLO-4  n=25  Explain magnetism and the behaviour of semiconductors, diode
-     21.1%  CMC121  BSCS  Fall-2025   CLO-3  n=19  Analyze and design combinational circuits such as adders, co
-     21.4%  MTE221  BSAI  Spring-2025 CLO-3  n=14  Gather, evaluate and cite information independently to prepa
-     23.5%  MTE213  BSAI  Spring-2024 CLO-3  n=17  Analyze linear transformations through their matrices, kerne
-     24.0%  GER132  BSCS  Fall-2025   CLO-4  n=25  Analyze relations, functions and graphs, including trees, to
+      0.0%  AIC355  BSAI  Fall-2025   CLO-2  n=10  Use visualisation libraries and tools to create static and i
+      0.0%  GER132  BSAI  Fall-2023   CLO-4  n=17  Analyze relations, functions and graphs, including trees, to
+      0.0%  GER111  BSCS  Spring-2023 CLO-2  n=17  Use word processing, spreadsheet, presentation and online co
+      3.8%  MTE221  BSAI  Fall-2026   CLO-3  n=26  Gather, evaluate and cite information independently to prepa
+      5.9%  CMC491  BSAI  Spring-2026 CLO-3  n=17  Specify requirements and design the system architecture, dat
+      9.1%  SEN362  BSSE  Fall-2025   CLO-1  n=11  Analyze users, tasks and contexts using user research method
+     11.1%  CMC112L BSSE  Fall-2025   CLO-1  n=18  Use an IDE, debugger and version control to build and test c
+     11.1%  GER131  BSAI  Fall-2024   CLO-3  n=27  Analyze the behaviour of functions and solve optimisation an
+     11.1%  CMC241  BSCS  Fall-2024   CLO-1  n=9   Explain operating system structure, system calls, processes 
+     12.5%  CSC382  BSCS  Spring-2026 CLO-3  n=16  Develop simple 2D and 3D graphics applications applying tran
+     13.3%  CMC492  BSAI  Fall-2026   CLO-2  n=15  Test and evaluate the system with modern tools and technique
+     14.3%  CMC121L BSSE  Spring-2026 CLO-1  n=21  Use digital trainer kits, logic probes and simulation softwa
+     15.8%  CSC252  BSCS  Spring-2026 CLO-3  n=19  Analyze languages using the pumping lemma and construct cont
+     15.8%  GER111  BSSE  Spring-2024 CLO-2  n=19  Use word processing, spreadsheet, presentation and online co
+     16.0%  GER132  BSCS  Fall-2025   CLO-4  n=25  Analyze relations, functions and graphs, including trees, to
 
 GA attainment per program (program GA report: average of course scores)
-  BSCS: GA1:94 GA2:94 GA3:85 GA4:86 GA5:91 GA6:97 GA7:97 GA8:98 GA9:97 GA10:74
-  BSAI: GA1:95 GA2:95 GA3:88 GA4:88 GA5:90 GA6:97 GA7:98 GA8:96 GA9:98 GA10:72
-  BSSE: GA1:93 GA2:94 GA3:91 GA4:89 GA5:92 GA6:98 GA7:97 GA8:98 GA9:95 GA10:72
+  BSCS: GA1:90 GA2:90 GA3:81 GA4:83 GA5:87 GA6:96 GA7:94 GA8:95 GA9:99 GA10:77
+  BSAI: GA1:92 GA2:92 GA3:82 GA4:86 GA5:86 GA6:97 GA7:98 GA8:92 GA9:95 GA10:74
+  BSSE: GA1:89 GA2:90 GA3:87 GA4:87 GA5:88 GA6:98 GA7:97 GA8:94 GA9:92 GA10:75
 GA attainment per batch (batch GA report, average of students' overall GA percent)
-  BSCS SP23: GA1:87 GA10:67 GA2:83 GA3:75 GA4:76 GA5:80 GA6:91 GA7:91 GA8:90 GA9:91
-  BSCS FA23: GA1:81 GA10:63 GA2:81 GA3:74 GA4:78 GA5:84 GA6:94 GA7:90 GA8:88 GA9:86
-  BSCS SP24: GA1:85 GA10:52 GA2:84 GA3:71 GA4:77 GA5:88 GA6:95 GA7:90 GA8:86 GA9:88
-  BSCS FA24: GA1:86 GA10:64 GA2:80 GA3:77 GA4:73 GA5:83 GA6:94 GA7:84 GA8:84 GA9:88
-  BSCS SP25: GA1:84 GA10:58 GA2:87 GA3:62 GA4:79 GA5:80 GA6:93 GA7:87 GA8:87 GA9:79
-  BSCS FA25: GA1:84 GA10:65 GA2:87 GA3:73 GA4:78 GA5:86 GA6:96 GA7:89 GA8:91 GA9:90
-  BSCS SP26: GA1:86 GA10:62 GA2:84 GA3:68 GA4:82 GA5:68 GA6:93 GA7:93 GA8:89 GA9:88
-  BSCS FA26: GA1:90 GA10:80 GA2:74 GA3:74 GA4:70 GA5:87 GA6:93 GA7:93 GA8:84 GA9:86
-  BSAI SP23: GA1:88 GA10:69 GA2:88 GA3:75 GA4:84 GA5:81 GA6:96 GA7:94 GA8:89 GA9:93
-  BSAI FA23: GA1:80 GA10:59 GA2:82 GA3:74 GA4:79 GA5:79 GA6:91 GA7:91 GA8:85 GA9:85
-  BSAI SP24: GA1:85 GA10:62 GA2:84 GA3:78 GA4:78 GA5:84 GA6:95 GA7:90 GA8:89 GA9:95
-  BSAI FA24: GA1:88 GA10:48 GA2:84 GA3:67 GA4:76 GA5:84 GA6:94 GA7:87 GA8:90 GA9:81
-  BSAI SP25: GA1:86 GA10:47 GA2:82 GA3:77 GA4:81 GA5:83 GA6:97 GA7:90 GA8:87 GA9:89
-  BSAI FA25: GA1:90 GA10:72 GA2:85 GA3:78 GA4:86 GA5:86 GA6:94 GA7:91 GA8:92 GA9:93
-  BSAI SP26: GA1:91 GA10:77 GA2:81 GA3:80 GA4:72 GA5:86 GA6:97 GA7:83 GA8:92 GA9:75
-  BSAI FA26: GA1:92 GA10:65 GA2:78 GA3:77 GA4:81 GA5:79 GA6:94 GA7:95 GA8:87 GA9:81
-  BSSE SP23: GA1:91 GA10:64 GA2:86 GA3:79 GA4:78 GA5:87 GA6:95 GA7:92 GA8:87 GA9:94
-  BSSE FA23: GA1:79 GA10:72 GA2:84 GA3:77 GA4:79 GA5:80 GA6:95 GA7:90 GA8:86 GA9:89
-  BSSE SP24: GA1:83 GA10:70 GA2:83 GA3:79 GA4:74 GA5:85 GA6:94 GA7:87 GA8:90 GA9:89
-  BSSE FA24: GA1:86 GA10:59 GA2:81 GA3:76 GA4:82 GA5:81 GA6:93 GA7:91 GA8:86 GA9:90
-  BSSE SP25: GA1:85 GA10:59 GA2:84 GA3:70 GA4:77 GA5:81 GA6:98 GA7:84 GA8:91 GA9:92
-  BSSE FA25: GA1:88 GA10:67 GA2:80 GA3:76 GA4:79 GA5:84 GA6:95 GA7:90 GA8:90 GA9:90
-  BSSE SP26: GA1:90 GA10:55 GA2:80 GA3:72 GA4:84 GA5:81 GA6:96 GA7:89 GA8:88 GA9:90
-  BSSE FA26: GA1:79 GA10:59 GA2:73 GA3:66 GA4:72 GA5:81 GA6:99 GA7:95 GA8:86 GA9:96
+  BSCS SP23: GA1:80 GA10:60 GA2:77 GA3:78 GA4:73 GA5:76 GA6:91 GA7:86 GA8:91 GA9:89
+  BSCS FA23: GA1:74 GA10:67 GA2:80 GA3:74 GA4:79 GA5:80 GA6:92 GA7:87 GA8:83 GA9:93
+  BSCS SP24: GA1:80 GA10:45 GA2:82 GA3:69 GA4:78 GA5:87 GA6:92 GA7:93 GA8:82 GA9:89
+  BSCS FA24: GA1:83 GA10:65 GA2:78 GA3:77 GA4:76 GA5:80 GA6:94 GA7:84 GA8:79 GA9:91
+  BSCS SP25: GA1:84 GA10:58 GA2:83 GA3:60 GA4:77 GA5:73 GA6:95 GA7:86 GA8:85 GA9:89
+  BSCS FA25: GA1:85 GA10:75 GA2:85 GA3:76 GA4:80 GA5:87 GA6:95 GA7:89 GA8:81 GA9:88
+  BSCS SP26: GA1:89 GA10:74 GA2:80 GA3:62 GA4:81 GA5:69 GA6:91 GA7:90 GA8:89 GA9:79
+  BSCS FA26: GA1:93 GA10:97 GA2:80 GA3:57 GA4:70 GA5:86 GA6:92 GA7:86 GA8:68 GA9:86
+  BSAI SP23: GA1:88 GA10:71 GA2:86 GA3:67 GA4:83 GA5:80 GA6:92 GA7:92 GA8:84 GA9:91
+  BSAI FA23: GA1:80 GA10:61 GA2:81 GA3:75 GA4:77 GA5:78 GA6:90 GA7:91 GA8:85 GA9:80
+  BSAI SP24: GA1:81 GA10:63 GA2:82 GA3:76 GA4:78 GA5:83 GA6:93 GA7:88 GA8:85 GA9:91
+  BSAI FA24: GA1:85 GA10:55 GA2:83 GA3:64 GA4:75 GA5:80 GA6:93 GA7:87 GA8:79 GA9:96
+  BSAI SP25: GA1:90 GA10:35 GA2:78 GA3:74 GA4:80 GA5:80 GA6:95 GA7:93 GA8:86 GA9:87
+  BSAI FA25: GA1:86 GA10:72 GA2:85 GA3:79 GA4:79 GA5:83 GA6:94 GA7:92 GA8:94 GA9:72
+  BSAI SP26: GA1:85 GA10:68 GA2:77 GA3:75 GA4:73 GA5:85 GA6:85 GA7:85 GA8:90 GA9:79
+  BSAI FA26: GA1:85 GA10:77 GA2:74 GA3:81 GA4:77 GA5:76 GA6:96 GA7:93 GA8:90 GA9:81
+  BSSE SP23: GA1:86 GA10:70 GA2:82 GA3:78 GA4:81 GA5:84 GA6:91 GA7:91 GA8:89 GA9:85
+  BSSE FA23: GA1:82 GA10:73 GA2:82 GA3:75 GA4:79 GA5:79 GA6:92 GA7:89 GA8:85 GA9:87
+  BSSE SP24: GA1:80 GA10:63 GA2:81 GA3:77 GA4:75 GA5:81 GA6:93 GA7:87 GA8:84 GA9:88
+  BSSE FA24: GA1:81 GA10:55 GA2:81 GA3:75 GA4:77 GA5:76 GA6:93 GA7:90 GA8:84 GA9:86
+  BSSE SP25: GA1:80 GA10:65 GA2:85 GA3:70 GA4:77 GA5:75 GA6:96 GA7:83 GA8:91 GA9:81
+  BSSE FA25: GA1:82 GA10:63 GA2:81 GA3:71 GA4:81 GA5:76 GA6:91 GA7:84 GA8:86 GA9:88
+  BSSE SP26: GA1:86 GA10:62 GA2:74 GA3:69 GA4:85 GA5:78 GA6:95 GA7:92 GA8:91 GA9:85
+  BSSE FA26: GA1:82 GA10:49 GA2:71 GA3:64 GA4:70 GA5:85 GA6:97 GA7:94 GA8:83 GA9:91
 
 Teacher loads per term (sections per teacher, by designation)
   Spring-2023 Assistant Professor: 2 x avg 3.0  Associate Professor: 1 x avg 3.0  Lab Engineer: 2 x avg 4.5  Lecturer: 1 x avg 4.0  Professor: 2 x avg 2.5
@@ -87,5 +87,5 @@ Teacher loads per term (sections per teacher, by designation)
   Staff: 43 teachers {'Assistant Professor': 11, 'Associate Professor': 7, 'Professor': 4, 'Lab Engineer': 7, 'Lecturer': 14}
 
 CGPA of the SP23 batch (latest attempt of each course, W excluded; targets: top 3.6-3.95, median 2.7-3.1)
-  n=48 min 1.84 p25 2.48 median 2.86 p75 3.30 top [3.74, 3.75, 3.84, 3.85, 3.92]
-  1.5+:2 2.0+:13 2.5+:12 3.0+:14 3.5+:7
+  n=48 min 1.93 p25 2.33 median 2.84 p75 3.17 top [3.59, 3.63, 3.86, 3.88, 3.91]
+  1.5+:1 2.0+:18 2.5+:9 3.0+:14 3.5+:6

@@ -19,7 +19,16 @@ rm db.sqlite3                                            # 2. delete
 python manage.py migrate                                 # 3. fresh empty schema
 python simulation/build_simulation.py                    # 4. build (about 3 minutes)
 python simulation/verify_simulation.py                   # 5. verify, writes realism_report.txt
+python manage.py runserver 8000                          # 6. in another terminal, then:
+python simulation/make_surveys.py --upload               # 7. survey files, uploaded through the app as QA
 ```
+
+`make_surveys.py` writes Microsoft Forms style Excel exports to `simulation/surveys/`
+(Internship Feedback, summer 2026, SP23 and FA23 batches; Graduating Exit Survey,
+December 2026, SP23) and uploads them through `/api/surveys/uploads/`, the same
+request as Surveys > Upload Responses. The build itself adds no survey data. After
+uploading, set the two uploads' `uploaded_at` to 2026-09-21 and 2026-12-12 and delete
+login tokens created after 2026-12-13, or check 15 flags them.
 
 * The generator **refuses to run** if the database already has any user.
 * It uses the Django ORM only (no SQL), so pointing `DATABASES` at PostgreSQL is enough to fill PostgreSQL.
@@ -343,6 +352,12 @@ spread over the teaching weeks (e.g. assignments at 28/58/86% of the term).
 * **FA26 8th semester**: submitted on 11 Dec and finalized on 12 Dec (expedited for the graduating batch), so `_graduated_batches` lists SP23 for all three programs.
 * **CGPA in the realism report** uses the latest attempt of each course (replacement policy) and excludes W. The app's `StudentSummaryView` instead averages every attempt, including failed ones and the unfinished FA26 courses.
 * `last_login` is set to a plausible recent time for every user (before 13 Dec 2026, 10:00).
+
+**Missed and badly taught GAs.** A student sometimes never gets a course's GA (likely
+for weak students, rare for strong ones): its questions drop by 0.45 and the other GAs
+make it up, so totals and grades don't move. In 15% of sections one GA's topics go
+badly for the whole class (drop 0.6). So some courses don't attain a GA (e.g. 36/37)
+even for graduates counted at their best attempt.
 
 ## 9. FA26 state
 
