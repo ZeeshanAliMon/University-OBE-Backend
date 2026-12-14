@@ -69,14 +69,19 @@ DIFFICULTY = {'hard': -0.005, 'normal': 0.0, 'easy': 0.14, 'lab': 0.045}
 BLOOM_ADJ = {'C1': 0.03, 'C2': 0.015, 'C3': 0.0, 'C4': -0.02, 'C5': -0.03, 'C6': -0.035,
              'P3': 0.01, 'P4': 0.0, 'P5': -0.01, 'A2': 0.01, 'A3': 0.0, 'A4': -0.01}
 LOW_TAIL = 0.38
-STUDENT_CLO_SD = 0.10        # a student's unevenness across CLOs (0.55 made strong students fail CLOs every term)
-WEAK_CLO_SD = 0.10           # the same for the weakest students; raise it to make weak students more uneven
-QUESTION_SD = 0.10
-MEAN_SHIFT = 0.0
+STUDENT_CLO_SD = 0.06        # unevenness across CLOs of a strong student (0.55 made top students fail CLOs every term)
+WEAK_CLO_SD = 0.35           # ... and of a weak one: weaker students have CLOs they never got
+QUESTION_SD = 0.30           # per-question swing: real papers are lumpy
+MEAN_SHIFT = 0.06
 ABIL_SCALE = 1.55
-CLO_OFFERING_SD = 0.19
+CLO_OFFERING_SD = 0.17
 AFFINITY_SD = 0.25
 TOP_CAP = 1.2                # ability above this counts half
+# How hard each GA's CLOs are, relative to the course: analysis and design are where
+# students struggle most; teamwork, ethics and communication tasks score higher.
+GA_ADJ = {1: -0.02, 2: -0.04, 3: -0.06, 4: -0.05, 5: -0.03, 6: 0.03, 7: 0.02, 8: 0.02, 9: 0.03, 10: -0.04}
+GA_STUDENT_SD = 0.15         # a student's lasting strength or weakness in each GA
+GA_SCALE = 6.0
 RETAKE_BONUS = {1: 0.0, 2: 0.6, 3: 1.0, 4: 1.2}
 
 # Academic probation: a CGPA below 2.00 limits the next term to 15 credit hours,
@@ -552,6 +557,13 @@ class Simulation:
         tot_share = sum(clo_share.values())
         _m = sum(clo_eff[c] * clo_share[c] for c in clo_share) / tot_share
         clo_eff = {c: clo_eff[c] - _m for c in clo_eff}
+        # GA difficulty, zero-sum over the course's marks: hard-GA questions are harder and
+        # easy-GA ones easier without moving course totals, so students who pass the
+        # course can still miss a hard GA (retakes would erase it otherwise).
+        ga_eff = {c: GA_SCALE * GA_ADJ[o['clos'][c - 1]['ga']] for c in clo_share}
+        _g = sum(ga_eff[c] * clo_share[c] for c in clo_share) / tot_share
+        for c in clo_share:
+            clo_eff[c] += ga_eff[c] - _g
         q_eff = {}
         for u in off['units']:
             for q in u['questions']:
@@ -569,10 +581,18 @@ class Simulation:
                 a = TOP_CAP + 0.5 * (a - TOP_CAP)
             # The student's relative strength in each CLO, zero-sum over the course's marks.
             # Strong students are even across CLOs; weaker ones have CLOs they never got.
-            clo_sd = STUDENT_CLO_SD + (WEAK_CLO_SD - STUDENT_CLO_SD) * sigmoid(-1.5 * a)
+            clo_sd = STUDENT_CLO_SD + (WEAK_CLO_SD - STUDENT_CLO_SD) * sigmoid(-3.0 * a)
             raw = {c: rng.gauss(0, clo_sd * s.cons) for c in clo_share}
             mean = sum(raw[c] * clo_share[c] for c in raw) / tot_share
             sclo = {c: raw[c] - mean for c in raw}
+            # Each student's lasting strengths and weaknesses by GA (good at coding, weak
+            # at analysis...), the same in every course, zero-sum so totals don't move.
+            if not hasattr(s, 'ga_aff'):
+                grng = R('ga-aff', s.reg)
+                s.ga_aff = {g: grng.gauss(0, 1) for g in range(1, 11)}
+            graw = {c: GA_STUDENT_SD * s.ga_aff[o['clos'][c - 1]['ga']] for c in clo_share}
+            gmean = sum(graw[c] * clo_share[c] for c in clo_share) / tot_share
+            sclo = {c: sclo[c] + graw[c] - gmean for c in sclo}
             marks = {}
             for u in off['units']:
                 if st == 'withdrawn' and u['date'] >= off['mid_start']:

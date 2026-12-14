@@ -64,10 +64,10 @@ Every password is **`zeeshan123`**; nobody is forced to change it.
 | Department / Program | 1 / 3 | CourseAssignment | 844 |
 | GraduateAttribute | 30 | CLO | 3,080 |
 | ProgramObjective / POGAMapping | 15 / 36 | OBEQuestion | 27,280 |
-| Course (catalog) | 174 | CourseStudent | 15,563 |
-| MarksCategory / UnitItem | 1,605 / 1,762 | OBEStudentMark | 500,443 |
-| SemesterPlan | 24 | StudentMark | 163,011 |
-| AdmissionStudent / Student | 478 / 478 | FinalResult | 12,531 |
+| Course (catalog) | 174 | CourseStudent | 15,668 |
+| MarksCategory / UnitItem | 1,605 / 1,762 | OBEStudentMark | 504,232 |
+| SemesterPlan | 24 | StudentMark | 164,355 |
+| AdmissionStudent / Student | 478 / 478 | FinalResult | 12,590 |
 | InstructorProfile | 43 | GradeScale, survey tables | 0 |
 
 Teachers: 14 Lecturers, 11 Assistant Professors, 7 Associate Professors, 4 Professors, 7 Lab Engineers.
@@ -330,12 +330,12 @@ spread over the teaching weeks (e.g. assignments at 28/58/86% of the term).
 
 * **Prerequisites** are per course code (shared outline), the union of what the spec lists for any program.
 * **Offering ids** use a lower-case term (`course-assigned-CMC111-INS-COMP-001-bscs-spring-2023`), exactly as the admin's "assign teacher" action creates them; the teacher dashboard finds them without making duplicates.
-* **Academic probation**: a student whose CGPA (latest graded attempt of each course, W excluded) is below 2.00 at the start of a term is on probation for it: at most 15 credit hours, with up to 3 retakes taken first. 38 active students are on probation after FA26.
+* **Academic probation**: a student whose CGPA (latest graded attempt of each course, W excluded) is below 2.00 at the start of a term is on probation for it: at most 15 credit hours, with up to 3 retakes taken first. 31 active students are on probation after FA26.
 * **Enrolment each term**: up to 2 retakes (3 on probation; oldest curriculum semester first), then every unattempted course of the student's current and earlier semesters whose prerequisites are passed; if over 21 credit hours (15 on probation), the highest-semester courses are deferred. A deferred or blocked course is taken in a later term with a junior batch. A W counts like an F for retaking. Retakes get a performance boost (students prepare better); a third attempt is allowed if needed (rare).
 * **Electives**: each batch splits roughly 38/62 to 62/38 when it reaches the slot; stronger students lean slightly to CSC479 Machine Learning, SEN472 Cloud Native, etc. (`ELECTIVE_ABILITY_BIAS`).
 * **Dropouts**: 0–3 per program intake (0: 30%, 1: 38%, 2: 22%, 3: 10%; 30 in all, 6.3%), chosen among the weakest students (most F/W, then lowest average) after their 1st (55%), 2nd (35%) or 3rd semester. The FA26 intake has none yet (they are in their first term). A dropout's records stay.
 * **Withdrawn**: students withdraw around the mid term without sitting it, so they have marks only for assessments dated before the mid-term exam (none for the Mid or later). **Absent**: no Final rows; their missing marks count as 0.
-* **Marks**: per question, a mean by category (sessionals high, quizzes, mid, final lower) plus course difficulty, Bloom level, teacher leniency, an offering effect, a batch effect, the student's ability and trend, a per-course affinity, and two **zero-sum CLO effects** (one per offering, one per student) that make some CLOs harder without moving course totals. Rounded to 0.5. About 4% of assignment units are not submitted (stored 0); about 2.5% of students leave the last final question blank.
+* **Marks**: per question, a mean by category (sessionals high, quizzes, mid, final lower) plus course difficulty, Bloom level, teacher leniency, an offering effect, a batch effect, the student's ability and trend, a per-course affinity, and **zero-sum CLO effects** that make some CLOs harder without moving course totals: a per-offering CLO difficulty, a GA difficulty (problem analysis, design and life-long learning harder; teamwork, ethics and communication easier), each student's lasting strength or weakness per GA (same in every course), and a per-student CLO unevenness that is small for strong students and large for weak ones. Question marks are lumpy (per-question spread 0.30), as on real papers. Rounded to 0.5. About 4% of assignment units are not submitted (stored 0); about 2.5% of students leave the last final question blank.
 * **Results moderation**: if more than 30% of a section of 8+ students would fail, the teacher re-marks the final more generously (at most +4 marks per student) until no more than 25% fail. 1–7 sections a term.
 * **Generous teachers** (top fifth by leniency) lift 1–2 students from 57–59.9% to just over 60% with 0.5–2 marks on one sessional item, which leaves a visible bump at the pass line.
 * **The simulation's own total** is used only to pick near-pass students and for the moderation rule; the build asserts it equals the app's `_sheet_course_total` for every student. All stored grades come from `_finalize_offering`.
@@ -353,20 +353,20 @@ list is in section 5 (*FA26 section states*). Returned sections:
 | Section | Teacher | Note |
 |---|---|---|
 | `course-assigned-CMC111-INS-COMP-029-bsse-fall-2026` | teacher29@test.com (Lecturer) | "Assignment 3 marks of FA26-BSSE-012 do not match the marked copy uploaded on the LMS. Please recheck and resubmit." |
-| `course-assigned-GER462-INS-COMP-039-bscs-fall-2026` | teacher39@test.com (Lecturer) | "Mid term Q4 marks of FA23-BSCS-009 look wrong. The total on the answer script does not match the mark sheet. Please recheck against the answer script and resubmit." |
+| `course-assigned-GER462-INS-COMP-039-bscs-fall-2026` | teacher39@test.com (Lecturer) | "Mid term Q4 marks of FA23-BSCS-010 look wrong. The total on the answer script does not match the mark sheet. Please recheck against the answer script and resubmit." |
 
 ## 10. Test guide
 
 | What to look at | Account | Notes |
 |---|---|---|
-| Top student | `student29@test.com` — SP23-BSAI-012 Aqib Hashmi | CGPA 3.96 |
-| Average student | `student27@test.com` — SP23-BSAI-010 Nauman Tareen | CGPA 2.93 (batch median) |
-| Struggling student | `student54@test.com` — SP23-BSSE-017 Zohaib Mehmood | CGPA 1.65 (lowest of the SP23 batch; on probation) |
-| Failed and retook with juniors | `student191@test.com` — FA24-BSCS-019 Mubashir Anwar | GER111: F (58.63) in Fall-2024, A (88.58) in Spring-2025 with the SP25 batch |
-| Long backlog | FA23-BSAI-007 | 12 courses still failed after FA26: the worst case |
-| Blocked by a prerequisite, and a withdrawal | `student76@test.com` — FA23-BSAI-001 | Withdrew from CMC112L in Spring-2024 (W), retook it in Fall-2024 (A); CMC251L, planned for Fall-2024, slipped to Spring-2025 |
-| Absent from a final | `student77@test.com` — FA23-BSAI-002 | Absent in CMC112 Spring-2024 → F; retaken in Fall-2024 (B) |
-| Dropout | `student67@test.com` — FA23-BSCS-012 Muneeb Saeed | Left after Fall-2023 (3 Fs and a W); no enrolment after that term |
+| Top student | `student29@test.com` — SP23-BSAI-012 Aqib Hashmi | CGPA 3.92 |
+| Average student | `student27@test.com` — SP23-BSAI-010 Nauman Tareen | CGPA 2.88 (batch median) |
+| Struggling student | `student54@test.com` — SP23-BSSE-017 Zohaib Mehmood | CGPA 1.84 (lowest of the SP23 batch; on probation) |
+| Failed and retook with juniors | `student186@test.com` — FA24-BSCS-014 Tehreem Butt | CMC222: F (38.33) in Fall-2025, A (88.30) in Spring-2026 with the FA25 batch |
+| Long backlog | FA25-BSAI-005 | 9 courses still failed after FA26: the worst case |
+| Blocked by a prerequisite, and a withdrawal | `student76@test.com` — FA23-BSAI-001 | Withdrew from CMC112L in Spring-2024 (W), retook it in Fall-2024 (B+); CMC251L, planned for Fall-2024, slipped to Spring-2025 |
+| Absent from a final | `student77@test.com` — FA23-BSAI-002 | Absent in CMC112 Spring-2024 → F; retaken in Fall-2024 (C+) |
+| Dropout | `student67@test.com` — FA23-BSCS-012 Muneeb Saeed | Left after Fall-2023 (an F and a W); no enrolment after that term |
 | SP23 graduate | `student1@test.com` — SP23-BSCS-001 | Whole history plus finalized 8th semester |
 | FA26 first-semester student | `student438@test.com` — FA26-BSAI-001 | First term only, nothing finalized yet |
 | Lecturer | `teacher7@test.com` — Shayan Saeed | Five active FA26 maths sections, nothing submitted yet |
@@ -389,25 +389,25 @@ fixed in `core/views.py` (the app's 64 tests still pass):
 
 | Measure | Target | Result |
 |---|---|---|
-| Theory grades A / B+ / B / C+ / C / F | 8–14 / 12–18 / 18–24 / 18–24 / 14–20 / 6–12 | 14.4 / 15.5 / 17.3 / 20.6 / 21.0 / 10.5 |
-| Hard courses F | 12–20 | 15.5 |
-| Easy courses F | 0–4 | 0.9 |
-| Labs F | 1–5 | 0.3 |
-| Withdrawn / absent | 0.5–1% / 0.2–0.4% | 0.76% / 0.31% |
+| Theory grades A / B+ / B / C+ / C / F | 8–14 / 12–18 / 18–24 / 18–24 / 14–20 / 6–12 | 10.4 / 15.6 / 20.4 / 21.9 / 19.0 / 11.9 |
+| Hard courses F | 12–20 | 16.2 |
+| Easy courses F | 0–4 | 2.2 |
+| Labs F | 1–5 | 2.7 |
+| Withdrawn / absent | 0.5–1% / 0.2–0.4% | 0.77% / 0.33% |
 | Dropouts | 4–8% per intake | 0–3 per program intake, 30 total (6.3%) |
-| Section averages | 63–75% | median 74.8–79.7%, p10 68–73, p90 ≈ 83–84 |
-| CLO-offering pairs below 60% / below 50% | 8–12% / a handful | 7.2% / 4.2% |
-| CLO pairs in 65–90% | mostly | 17.5% (73.5% above 90%) |
-| GA attainment | varied, not perfect | program 92–99% |
+| Section averages | 63–75% | median 73.5–76.1%, p10 68–72, p90 ≈ 80–86 |
+| CLO-offering pairs below 60% / below 50% | 8–12% / a handful | 6.9% / 3.3% |
+| CLO pairs in 65–90% | mostly | 39.8% (50.1% above 90%) |
+| GA attainment | varied, not perfect | program 72–98%: life-long learning 72–74, problem analysis and design 85–91, teamwork, communication, society and ethics 95–98 |
 | Teachers | ~8 in SP23, 35–45 by FA26 | 8 → 43 |
-| SP23 CGPA | top 3.6–3.95, median 2.7–3.1 | top 3.96, median 2.90 |
-| Outstanding failed courses | — | 249 active students none, 65 one, 32 two; at most 12 (1 student) |
-| Repeaters per section | 0–4, more in early hard courses | 1–18 sections per term from SP24 on have more than 4 |
+| SP23 CGPA | top 3.6–3.95, median 2.7–3.1 | top 3.92, median 2.86 |
+| Outstanding failed courses | — | 219 active students none, 71 one, 41 two; at most 9 (1 student) |
+| Repeaters per section | 0–4, more in early hard courses | 2–21 sections per term from SP24 on have more than 4 |
 
-Outside a band, listed as measured rather than forced: theory A 14.4% and C 21.0%,
-lab F 0.3%, section-average p90 about 84%, CLO attainment above 90% for most
-CLO-offerings, and GA attainment of 92–99% (high and fairly uniform). Strong
-students are consistent across CLOs (`STUDENT_CLO_SD = 0.10`): the earlier 0.55 made
-students averaging 80%+ fail several CLOs every term, so the at-risk report flagged
-nearly everyone. Raising `WEAK_CLO_SD` makes weaker students uneven across CLOs,
-which would bring GA attainment down toward 80–90%; it has not been tuned yet.
+Outside a band, listed as measured rather than forced: section-average p90 about
+80–86%, and half of CLO-offerings with more than 90% of students attaining. GA
+attainment uses the app's rule (best attempt; a student attains a GA in a course by
+passing at least half its questions), so retakes erase failed attempts and GAs assessed
+mostly by rubrics (teamwork, communication, ethics) sit in the high 90s; technical GAs
+are lower. The at-risk report (2+ CLOs below 50% in a term) flags most students below
+about 75%, and about 18% of students averaging 80%+.
