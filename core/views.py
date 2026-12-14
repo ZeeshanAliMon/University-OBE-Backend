@@ -115,6 +115,18 @@ def _marks_with_unit():
     return models.Prefetch('students__marks', queryset=StudentMark.objects.select_related('unit_item__category'))
 
 
+def _own_marks_with_question():
+    """One student's OBE marks with their question joined in, across all their
+    courses. 'obe_marks__question' fails the same way once a student has taken
+    a few semesters of courses (about 1,000 question marks)."""
+    return models.Prefetch('obe_marks', queryset=OBEStudentMark.objects.select_related('question'))
+
+
+def _own_marks_with_unit():
+    """One student's unit marks with unit and category joined in, for the same reason."""
+    return models.Prefetch('marks', queryset=StudentMark.objects.select_related('unit_item__category'))
+
+
 def _offerings_in_semester(qs, program, semester):
     """Offerings of one curriculum semester. They are created with a blank
     semester, so a blank one is looked up in the program's semester plan."""
@@ -1559,10 +1571,13 @@ class CourseAssignmentView(APIView):
                 )
 
             ids = [_frontend_id(a) for a in assignments]
+            # Matched without case: the teacher dashboard creates ids with the
+            # term as "Fall-2024", this view and post() with "fall-2024".
             ic_by_id = {
                 ic.frontend_id.lower(): ic
                 for ic in InstructorCourse.objects.filter(
-                    frontend_id__in=ids
+                    instructor_id__in={a.instructor_id for a in assignments},
+                    frontend_id__startswith='course-assigned-',
                 ).prefetch_related('students')
             }
 
@@ -1680,6 +1695,12 @@ class CourseAssignmentView(APIView):
                 getattr(course, 'subtype', 'theory'), 'Theory'
             )
 
+            # The teacher dashboard may already have made it as "...-Fall-2024".
+            existing_ic = InstructorCourse.objects.filter(
+                instructor=instructor, frontend_id__iexact=frontend_id
+            ).first()
+            if existing_ic:
+                frontend_id = existing_ic.frontend_id
             InstructorCourse.objects.get_or_create(
                 instructor=instructor,
                 frontend_id=frontend_id,
@@ -1760,12 +1781,9 @@ class CourseAssignmentView(APIView):
         prog_suffix = program_id.lower() if program_id else 'all'
         term_suffix = f"-{academic_year.lower().replace(' ', '')}" if academic_year else ''
         frontend_id = f"course-assigned-{course_code}-{teacher_id}-{prog_suffix}{term_suffix}"
-        try:
-            ic = InstructorCourse.objects.get(frontend_id=frontend_id)
-            if not ic.students.exists() and not ic.obe_questions.exists():
-                ic.delete()
-        except InstructorCourse.DoesNotExist:
-            pass
+        ic = InstructorCourse.objects.filter(frontend_id__iexact=frontend_id).first()
+        if ic and not ic.students.exists() and not ic.obe_questions.exists():
+            ic.delete()
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -2082,11 +2100,11 @@ class StudentCoursesView(APIView):
             'course__instructor',
             'course__catalog_course',
         ).prefetch_related(
-            'marks__unit_item__category',
+            _own_marks_with_unit(),
             'course__catalog_course__markscategories__unit_items',
             'course__obe_questions',
             'course__clos__mapped_ga',
-            'obe_marks__question',
+            _own_marks_with_question(),
         )
 
         result = []
@@ -2823,8 +2841,8 @@ class StudentGAAttainmentView(APIView):
         course_students = CourseStudent.objects.filter(
             reg_no__iexact=reg_no
         ).exclude(course__is_historical=True, course__status='active').exclude(result_status='withdrawn').select_related('course__program').prefetch_related(
-            'obe_marks__question',
-            'marks__unit_item__category',
+            _own_marks_with_question(),
+            _own_marks_with_unit(),
             'course__obe_questions',
             'course__clos__mapped_ga',
         )
@@ -2996,10 +3014,15 @@ class CourseAttainmentView(APIView):
                 clo_max_marks.setdefault(clo, 0.0)
                 clo_max_marks[clo] += q.max_marks
 
-        # GA catalog for mapping
-        catalog_course = Course.objects.filter(
-            code__iexact=course_code
-        ).prefetch_related('mapped_gas').first()
+        # GA catalog for mapping: the catalog course these offerings teach. The
+        # same code exists once per program, so a lookup by code alone returned
+        # another program's course and its GAs.
+        catalog_course = (
+            Course.objects.filter(instructor_offerings__in=qs).distinct()
+            .prefetch_related('mapped_gas').first()
+            or Course.objects.filter(code__iexact=course_code)
+            .prefetch_related('mapped_gas').first()
+        )
 
         # Build CLO → GA mapping
         # Priority: real CLO table records (exact join) → fallback to first course GA
@@ -3127,8 +3150,8 @@ class StudentSummaryView(APIView):
         course_students = CourseStudent.objects.filter(
             reg_no__iexact=reg_no
         ).exclude(course__is_historical=True, course__status='active').select_related('course').prefetch_related(
-            'marks__unit_item__category',
-            'obe_marks__question',
+            _own_marks_with_unit(),
+            _own_marks_with_question(),
             'course__grade_scale',
         )
 

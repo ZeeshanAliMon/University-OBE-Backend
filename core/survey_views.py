@@ -7,10 +7,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import GraduateAttribute, Program, SurveyMapping, SurveyQuestionText, SurveyResponse, SurveyUpload
+from .models import (
+    GraduateAttribute, Program, SurveyMapping, SurveyQuestionText, SurveyRecipients, SurveyResponse, SurveyUpload,
+)
 from .permissions import IsDeptAdminOrQA, IsQA
 from .models import AdmissionStudent
 from .surveys import (
+    EMPLOYMENT_STATUSES, batch_graduation_year, employment_status,
     SURVEY_FORMS, SURVEY_KPI, batch_code, batch_sort_key, current_mapping, department_targets, form_questions,
     meaningful_comment, parse_rating, parse_year, question_results, rating_stats,
 )
@@ -142,14 +145,13 @@ def _clean(row, key, limit=200):
     return str(row.get(key) or '').strip()[:limit]
 
 
-def _find_program(value, department, default):
+def _find_program(value, programs, default):
     """
     A program from the form's Program answer: its code (BSCS), the end of its code
     (CS, AI), its name, or part of its name. None when it names no programme, as
     forms often say "Unknown".
     """
     text = str(value or '').strip().lower()
-    programs = list(Program.objects.filter(department=department))
     if not text:
         return default
     for program in programs:
@@ -224,6 +226,7 @@ class SurveyUploadView(APIView):
         default = Program.objects.filter(department=department, code__iexact=default_id).first() if default_id else None
         default_batch = batch_code(request.data.get('defaultBatch'))
         unrecognized = {}
+        programs = list(Program.objects.filter(department=department))
         question_count = len(SURVEY_FORMS[form_type]['questions'])
 
         cleaned, errors = [], []
@@ -231,7 +234,7 @@ class SurveyUploadView(APIView):
             if not isinstance(row, dict):
                 errors.append({'row': index, 'error': 'Not a response.'})
                 continue
-            program = _find_program(row.get('program'), department, default)
+            program = _find_program(row.get('program'), programs, default)
             if not program:
                 answer = str(row.get('program') or '').strip() or '(blank)'
                 unrecognized[answer] = unrecognized.get(answer, 0) + 1
@@ -266,6 +269,7 @@ class SurveyUploadView(APIView):
                 supervisor_name=_clean(row, 'supervisorName'), employee_name=_clean(row, 'employeeName'),
                 designation=_clean(row, 'designation'), organization=_clean(row, 'organization'),
                 organization_type=_clean(row, 'organizationType', 60), working_since=_clean(row, 'workingSince', 60),
+                employment_status=employment_status(row.get('employmentStatus')),
                 comment=str(row.get('comment') or '').strip(), submitted_at=_clean(row, 'submittedAt', 40),
             ))
 
@@ -378,15 +382,39 @@ class SurveyResultsView(APIView):
 
 class SurveyAnalysisView(APIView):
     """
-    GET /api/surveys/analysis/?formType=exit[&groups=SP22,FA22]
+    GET /api/surveys/analysis/?formType=exit[&groups=SP22,FA22][&year=2026]
 
-    The data for a survey analysis report in the university's format: respondents
-    by programme and batch, each KPI's average rating and share rated 3 or above,
-    per programme within each batch, per batch and consolidated, and the written
-    comments. Internship and exit responses are grouped by batch; alumni and
-    employer responses by graduation year. groups limits the report to some.
+    The data for a survey analysis report in the university's format: each
+    question's average rating and share rated 3 or above, per group and
+    consolidated, the respondents and how many the survey was sent to, and the
+    written comments. Exit responses are grouped by batch, internship responses
+    by programme, alumni and employer responses by graduation year. groups limits
+    the report to some, year to the responses of one year.
+
+    PUT {formType, groupKey, count} (QA) records how many people a group's survey
+    was sent to; a blank count goes back to the students counted from admissions.
     """
-    permission_classes = [IsDeptAdminOrQA]
+    NOT_RECORDED = 'Not recorded'
+    NOT_SPECIFIED = 'Not specified'
+
+    def get_permissions(self):
+        return [IsDeptAdminOrQA()] if self.request.method == 'GET' else [IsQA()]
+
+    def put(self, request):
+        form_type = request.data.get('formType')
+        key = str(request.data.get('groupKey') or '').strip()[:20]
+        department = _user_department(request.user)
+        if form_type not in SURVEY_FORMS or not key or not department:
+            return Response({'error': 'formType and groupKey are required'}, status=status.HTTP_400_BAD_REQUEST)
+        count = str(request.data.get('count') if request.data.get('count') is not None else '').strip()
+        if not count:
+            SurveyRecipients.objects.filter(department=department, form_type=form_type, group_key=key).delete()
+            return Response({'groupKey': key, 'count': None})
+        if not count.isdigit() or int(count) < 1:
+            return Response({'error': 'The number sent to must be a whole number above 0'}, status=status.HTTP_400_BAD_REQUEST)
+        SurveyRecipients.objects.update_or_create(department=department, form_type=form_type, group_key=key,
+                                                  defaults={'count': int(count)})
+        return Response({'groupKey': key, 'count': int(count)})
 
     def get(self, request):
         form_type = request.query_params.get('formType')
@@ -397,35 +425,65 @@ class SurveyAnalysisView(APIView):
             return Response({'error': 'Department not found'}, status=status.HTTP_403_FORBIDDEN)
 
         form = SURVEY_FORMS[form_type]
-        by_batch = form_type in ('internship', 'exit')
+        group_by = {'exit': 'batch', 'internship': 'program'}.get(form_type, 'graduationYear')
         responses = list(SurveyResponse.objects.filter(upload__department=department, upload__form_type=form_type)
                          .select_related('program'))
+        years = sorted({r.year for r in responses})
+        year = request.query_params.get('year', '').strip()
+        if year.isdigit():
+            responses = [r for r in responses if r.year == int(year)]
+
+        def program_of(r):
+            return r.program.code if r.program else self.NOT_SPECIFIED
 
         def group_of(r):
-            if by_batch:
-                return r.batch or 'Not recorded'
-            return str(r.graduation_year) if r.graduation_year else 'Not recorded'
+            if group_by == 'batch':
+                return r.batch or self.NOT_RECORDED
+            if group_by == 'program':
+                return program_of(r)
+            return str(r.graduation_year) if r.graduation_year else self.NOT_RECORDED
 
         def order(key):
-            if key == 'Not recorded':
-                return (1, (0, 0))
-            return (0, batch_sort_key(key) if by_batch else (int(key), 0))
+            if key in (self.NOT_RECORDED, self.NOT_SPECIFIED):
+                return (1, (0, 0), '')
+            if group_by == 'batch':
+                return (0, batch_sort_key(key), '')
+            if group_by == 'program':
+                return (0, (0, 0), key)
+            return (0, (int(key), 0), '')
 
         available = sorted({group_of(r) for r in responses}, key=order)
-        wanted = [g.strip().upper() if by_batch else g.strip() for g in request.query_params.get('groups', '').split(',') if g.strip()]
-        groups = [g for g in available if not wanted or g in wanted]
+        wanted = [g.strip().upper() if group_by != 'graduationYear' else g.strip()
+                  for g in request.query_params.get('groups', '').split(',') if g.strip()]
+        groups = [g for g in available if not wanted or g.upper() in wanted or g in wanted]
         programs = list(Program.objects.filter(department=department).order_by('code'))
         count = len(form['questions'])
         targets = department_targets(programs, form_type)
 
-        population = {}
-        if by_batch:
-            for adm in AdmissionStudent.objects.filter(department=department).select_related('program'):
-                key = batch_code(adm.reg_no)
-                if key:
-                    population.setdefault(key, {'total': 0})
-                    population[key]['total'] += 1
-                    population[key][adm.program.code] = population[key].get(adm.program.code, 0) + 1
+        # Students from admissions: {batch: {programme code: n}}.
+        students = {}
+        for adm in AdmissionStudent.objects.filter(department=department).select_related('program'):
+            code = batch_code(adm.reg_no)
+            if code:
+                by_program = students.setdefault(code, {})
+                by_program[adm.program.code] = by_program.get(adm.program.code, 0) + 1
+
+        def counted_students(key, rs):
+            """Students the survey was meant for, when admissions can tell; else None."""
+            if group_by == 'batch':
+                return sum(students.get(key, {}).values()) or None
+            if group_by == 'program':
+                # The students of the batches these interns belong to.
+                if key == self.NOT_SPECIFIED:
+                    return None
+                return sum(students.get(b, {}).get(key, 0) for b in {r.batch for r in rs if r.batch}) or None
+            if form_type == 'alumni' and key.isdigit():
+                # Graduates: the batches finishing their 8 semesters that year.
+                return sum(sum(v.values()) for b, v in students.items() if batch_graduation_year(b) == int(key)) or None
+            return None
+
+        entered = dict(SurveyRecipients.objects.filter(department=department, form_type=form_type)
+                       .values_list('group_key', 'count'))
 
         groups_out = []
         selected = []
@@ -434,29 +492,141 @@ class SurveyAnalysisView(APIView):
             selected += rs
             by_program = {}
             for r in rs:
-                by_program.setdefault(r.program.code if r.program else '', []).append(r)
+                by_program.setdefault(program_of(r), []).append(r)
+            if group_by == 'program':
+                composition = {}
+                for r in rs:
+                    sub = r.batch or self.NOT_RECORDED
+                    composition[sub] = composition.get(sub, 0) + 1
+            else:
+                composition = {code: len(v) for code, v in by_program.items()}
+            counted = counted_students(key, rs)
             groups_out.append({
-                'key':        key,
-                'population': population.get(key, {}).get('total'),
-                'composition': {code or 'Not specified': len(v) for code, v in by_program.items()},
-                'stats':      rating_stats(rs, count),
-                'programs':   {code: rating_stats(v, count) for code, v in by_program.items() if code},
-                'comments':   [{'program': r.program.code if r.program else '', 'text': r.comment.strip()}
-                               for r in rs if meaningful_comment(r.comment)],
+                'key':         key,
+                'population':  entered.get(key, counted),
+                'populationSource': 'entered' if key in entered else ('students' if counted else None),
+                'countedStudents': counted,
+                'composition': composition,
+                'stats':       rating_stats(rs, count),
+                'programs':    {} if group_by == 'program' else
+                               {code: rating_stats(v, count) for code, v in by_program.items() if code != self.NOT_SPECIFIED},
+                'comments':    [{'program': '' if program_of(r) == self.NOT_SPECIFIED else program_of(r), 'text': r.comment.strip()}
+                                for r in rs if meaningful_comment(r.comment)],
             })
 
         return Response({
             'formType':     form_type,
             'formTitle':    form['title'],
             'usedFor':      form['usedFor'],
-            'groupBy':      'batch' if by_batch else 'graduationYear',
+            'groupBy':      group_by,
             'department':   department.name,
             'kpi':          SURVEY_KPI,
             'kpis':         [{'no': i, 'text': text, 'target': targets.get(i, '')}
                              for i, text in enumerate(form_questions(department, form_type), start=1)],
             'programs':     [{'code': p.code, 'name': p.name} for p in programs],
             'available':    available,
+            'years':        years,
+            'year':         int(year) if year.isdigit() else None,
             'groups':       groups_out,
             'consolidated': rating_stats(selected, count),
         })
 
+
+def _po_order(code):
+    digits = ''.join(ch for ch in code if ch.isdigit())
+    return (int(digits) if digits else 999, code)
+
+
+class SurveyAlumniReportView(APIView):
+    """
+    GET /api/surveys/alumni-report/?programId=bsai[&batches=FA21,SP22]
+
+    The Alumni Survey report of one programme in the university's format, one
+    section per admission batch: how many of the batch's alumni responded, their
+    employment status, the count of each rating per question, each PO's score
+    (responses rated 3 or above out of all responses to its questions) against
+    the KPI target, and the respondents.
+
+    How many alumni a batch has is the number QA entered for it (PUT to
+    /api/surveys/analysis/ with groupKey "BSAI:SP22"), else the batch's students
+    from admissions.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+    NOT_RECORDED = 'Not recorded'
+
+    def get(self, request):
+        program = _scoped_program(request, request.query_params.get('programId', '').strip())
+        if not program:
+            return Response({'error': 'Program not found'}, status=status.HTTP_404_NOT_FOUND)
+        form = SURVEY_FORMS['alumni']
+        count = len(form['questions'])
+        mapping = current_mapping(program, 'alumni')
+        objectives = {o.code: o.description for o in program.objectives.all()}
+        responses = list(SurveyResponse.objects.filter(program=program, upload__form_type='alumni'))
+
+        def group_of(r):
+            return r.batch or self.NOT_RECORDED
+
+        available = sorted({group_of(r) for r in responses},
+                           key=lambda k: (1, (0, 0)) if k == self.NOT_RECORDED else (0, batch_sort_key(k)))
+        wanted = [b.strip().upper() for b in request.query_params.get('batches', '').split(',') if b.strip()]
+        groups = [g for g in available if not wanted or g.upper() in wanted]
+
+        students = {}
+        for adm in AdmissionStudent.objects.filter(program=program):
+            code = batch_code(adm.reg_no)
+            if code:
+                students[code] = students.get(code, 0) + 1
+        entered = dict(SurveyRecipients.objects.filter(
+            department=program.department, form_type='alumni', group_key__startswith=f'{program.code}:'
+        ).values_list('group_key', 'count'))
+
+        out = []
+        for key in groups:
+            rs = [r for r in responses if group_of(r) == key]
+            questions = []
+            for no in range(1, count + 1):
+                ratings = [r.ratings[str(no)] for r in rs if str(no) in (r.ratings or {})]
+                ok = sum(1 for v in ratings if v >= 3)
+                questions.append({
+                    'no': no, 'target': mapping.get(no, ''), 'responses': len(ratings),
+                    'counts': {str(v): sum(1 for x in ratings if x == v) for v in (5, 4, 3, 2, 1)},
+                    'percent': round(ok / len(ratings) * 100, 1) if ratings else None,
+                })
+            pos = []
+            for code in sorted({q['target'] for q in questions if q['target']}, key=_po_order):
+                mapped = [q for q in questions if q['target'] == code]
+                n = sum(q['responses'] for q in mapped)
+                ok = sum(q['counts']['5'] + q['counts']['4'] + q['counts']['3'] for q in mapped)
+                score = round(ok / n * 100, 1) if n else None
+                pos.append({'code': code, 'description': objectives.get(code, ''), 'questions': [q['no'] for q in mapped],
+                            'score': score, 'attained': score is not None and score >= SURVEY_KPI})
+            employment = {s: 0 for s in EMPLOYMENT_STATUSES}
+            for r in rs:
+                status_ = r.employment_status or 'Not reported'
+                employment[status_] = employment.get(status_, 0) + 1
+            group_key = f'{program.code}:{key}'
+            counted = students.get(key)
+            out.append({
+                'key':              key,
+                'population':       entered.get(group_key, counted),
+                'populationSource': 'entered' if group_key in entered else ('students' if counted else None),
+                'countedStudents':  counted,
+                'recipientsKey':    group_key,
+                'responses':        len(rs),
+                'employment':       employment,
+                'questions':        questions,
+                'pos':              pos,
+                'students':         [{'name': r.respondent_name, 'regNo': r.reg_no, 'organization': r.organization,
+                                      'designation': r.designation, 'employmentStatus': r.employment_status} for r in rs],
+                'comments':         [r.comment.strip() for r in rs if meaningful_comment(r.comment)],
+            })
+
+        return Response({
+            'program':   {'code': program.code, 'name': program.name},
+            'formTitle': form['title'],
+            'kpi':       SURVEY_KPI,
+            'questions': [{'no': i, 'text': text, 'target': mapping.get(i, '')} for i, text in enumerate(form['questions'], start=1)],
+            'available': available,
+            'groups':    out,
+        })

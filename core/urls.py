@@ -57,8 +57,8 @@ from .views import (
     CohortLevelGAView,
 )
 from .survey_views import (
-    SurveyAnalysisView, SurveyFormsView, SurveyMappingView, SurveyQuestionView, SurveyResultsView,
-    SurveyUploadDetailView, SurveyUploadView,
+    SurveyAlumniReportView, SurveyAnalysisView, SurveyFormsView, SurveyMappingView, SurveyQuestionView,
+    SurveyResultsView, SurveyUploadDetailView, SurveyUploadView,
 )
 
 urlpatterns = [
@@ -140,6 +140,7 @@ urlpatterns = [
     path('surveys/mapping/',               SurveyMappingView.as_view(),        name='survey_mapping'),
     path('surveys/questions/',             SurveyQuestionView.as_view(),       name='survey_questions'),
     path('surveys/results/',               SurveyResultsView.as_view(),        name='survey_results'),
+    path('surveys/alumni-report/',         SurveyAlumniReportView.as_view(),   name='survey_alumni_report'),
     path('surveys/analysis/',              SurveyAnalysisView.as_view(),       name='survey_analysis'),
     path('surveys/uploads/',               SurveyUploadView.as_view(),         name='survey_uploads'),
     path('surveys/uploads/<int:upload_id>/', SurveyUploadDetailView.as_view(), name='survey_upload_detail'),

@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0020_survey_response_program_optional'),
+        ('core', '0022_survey_response_employment_status'),
     ]
 
     operations = [

@@ -919,8 +919,24 @@ class SurveyResponse(models.Model):
     organization      = models.CharField(max_length=200, blank=True)
     organization_type = models.CharField(max_length=60, blank=True)
     working_since     = models.CharField(max_length=60, blank=True)
+    employment_status = models.CharField(max_length=40, blank=True)   # Employed, Freelancer, Entrepreneur, Unemployed
     comment           = models.TextField(blank=True)
     submitted_at      = models.CharField(max_length=40, blank=True)
 
     class Meta:
         ordering = ['id']
+
+
+class SurveyRecipients(models.Model):
+    """
+    How many people a survey was sent to, for one group of its report (a batch,
+    a programme or a graduation year), entered by QA. Reports show responses out
+    of this; without it they fall back to the students counted from admissions.
+    """
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='survey_recipients')
+    form_type  = models.CharField(max_length=20)
+    group_key  = models.CharField(max_length=20)
+    count      = models.PositiveIntegerField()
+
+    class Meta:
+        unique_together = ('department', 'form_type', 'group_key')
