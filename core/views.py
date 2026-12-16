@@ -4460,7 +4460,8 @@ class CohortLevelPOView(APIView):
         the PO (marks of the graduated students only; GAs without assessed
         courses are left out)
       - indirect: the alumni and employer surveys of graduates of the years
-        those batches graduated
+        those batches graduated; until those are uploaded, the latest surveyed
+        graduates' (alumni are surveyed a year or more after graduating)
       - combined by the department's weights, as for Cohort Level GA.
     Survey data, so QA and department admins only.
     """
@@ -4482,10 +4483,18 @@ class CohortLevelPOView(APIView):
         years = sorted({y for y in (batch_graduation_year(b) for b in graduated) if y})
         best, titles = _course_ga_best(_program_offerings(program), reg_nos=reg_nos) if graduated else ({}, {})
         ga_courses = _direct_ga_courses(best, titles)
-        if years:
-            indirect, response_counts = indirect_po(program, graduation_years=years)
+        # Alumni and employers are surveyed a year or more after graduation, so a
+        # cohort that has just graduated has no surveys of its own yet: then the
+        # latest survey cycle stands in, and the report says so.
+        surveyed = graduation_years(program)
+        survey_years = [y for y in years if y in surveyed]
+        survey_source = 'cohort'
+        if graduated and not survey_years and surveyed:
+            survey_years, survey_source = [surveyed[-1]], 'latest'
+        if survey_years:
+            indirect, response_counts = indirect_po(program, graduation_years=survey_years)
         else:
-            indirect, response_counts = {}, {'alumni': 0, 'employer': 0}
+            indirect, response_counts, survey_source = {}, {'alumni': 0, 'employer': 0}, None
 
         pos = []
         for po in program.objectives.prefetch_related('ga_mappings__graduate_attribute').all():
@@ -4526,6 +4535,10 @@ class CohortLevelPOView(APIView):
             'departmentName':      program.department.name,
             'graduatedBatches':    sorted(graduated, key=batch_sort_key),
             'graduationYears':     years,
+            # The graduates whose surveys give the indirect result: the cohort's
+            # own ('cohort'), else the latest surveyed ('latest'); None if none.
+            'surveyGraduationYears': survey_years,
+            'surveySource':        survey_source,
             'directWeight':        direct_weight,
             'indirectWeight':      indirect_weight,
             'studentCount':        len(reg_nos),

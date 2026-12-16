@@ -235,12 +235,25 @@ class CohortAndSurveyTests(AttainmentBase):
         po = data['pos'][0]
         self.assertEqual((data['graduatedBatches'], data['graduationYears']), (['SP23'], [2026]))
         self.assertEqual(data['responseCounts'], {'alumni': 1, 'employer': 1})
+        self.assertEqual((data['surveySource'], data['surveyGraduationYears']), ('cohort', [2026]))
         self.assertEqual((po['direct'], po['contributingGAs'][0]['direct']), (50.0, 50.0))
         self.assertEqual((po['alumni'], po['employer'], po['indirect']), (100.0, 0.0, 66.67))
         self.assertEqual(po['combined'], 53.33)    # 50 x 0.8 + 66.67 x 0.2
         self.assertTrue(po['attained'])
         student = User.objects.create(username='s@x.com', email='s@x.com', role='student')
         self.assertEqual(self.client_for(student).get('/api/reports/cohort-po/?programId=BSCS').status_code, 403)
+
+    def test_cohort_po_uses_the_latest_surveys_until_its_own_are_uploaded(self):
+        self.graduate()    # SP23 graduates in 2026; direct GA1 = 50
+        self.upload('alumni', [
+            {'program': 'BSCS', 'graduationYear': 2024, 'ratings': {'1': 1, '2': 1}},
+            {'program': 'BSCS', 'graduationYear': 2025, 'ratings': {'1': 5, '2': 5}},
+        ])
+        data = self.client_for(self.qa).get('/api/reports/cohort-po/?programId=BSCS').data
+        self.assertEqual((data['surveySource'], data['surveyGraduationYears']), ('latest', [2025]))
+        self.assertEqual(data['responseCounts'], {'alumni': 1, 'employer': 0})
+        po = data['pos'][0]
+        self.assertEqual((po['indirect'], po['combined']), (100.0, 60.0))    # 50 x 0.8 + 100 x 0.2
 
     def test_cumulative_file_replaces_only_its_years(self):
         row = lambda year: {'program': 'BSCS', 'year': year, 'batch': 'SP-23', 'ratings': {'1': '5 - Excellent'}}
