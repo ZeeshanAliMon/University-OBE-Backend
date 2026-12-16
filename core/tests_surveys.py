@@ -313,6 +313,39 @@ class CohortAndSurveyTests(AttainmentBase):
         QAProfile.objects.create(user=outsider, employee_id='QA2', department=other)
         self.assertEqual(self.edit_question(outsider).status_code, 404)
 
+    def test_an_uploaded_file_shows_its_responses(self):
+        self.upload('employer', [
+            {'program': 'BSCS', 'respondentName': 'Sana', 'organization': 'Acme', 'employeeName': 'Ali',
+             'graduationYear': '2025', 'comment': 'Good', 'ratings': {'1': 5, '2': 'Good'}},
+            {'program': 'Unknown', 'respondentName': 'Omar', 'ratings': {'1': 2}},
+        ])
+        upload_id = SurveyUpload.objects.get().id
+        r = self.client_for(self.admin).get(f'/api/surveys/uploads/{upload_id}/')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data['formType'], 'employer')
+        self.assertEqual(len(r.data['questions']), 11)
+        # Only the details the file has; empty columns are left out.
+        keys = [d['key'] for d in r.data['details']]
+        self.assertEqual(keys, ['respondentName', 'program', 'graduationYear', 'period', 'employeeName', 'organization'])
+        self.assertNotIn('regNo', keys)
+        first, second = r.data['rows']
+        self.assertEqual(first['ratings'], {'1': 5, '2': 3})
+        self.assertEqual(first['program'], 'BS Computer Science')
+        self.assertEqual(second['program'], 'Not specified')
+        self.assertTrue(r.data['hasComments'])
+
+    def test_an_uploaded_file_is_seen_only_by_its_department(self):
+        self.upload('exit', [{'program': 'BSCS', 'ratings': {'1': 5}}])
+        path = f'/api/surveys/uploads/{SurveyUpload.objects.get().id}/'
+        other = Department.objects.create(dept_id='biz', name='Business')
+        outsider = User.objects.create(username='qa2@x.com', email='qa2@x.com', role='qa')
+        QAProfile.objects.create(user=outsider, employee_id='QA2', department=other)
+        self.assertEqual(self.client_for(outsider).get(path).status_code, 404)
+        self.assertEqual(self.client_for(self.teacher.user).get(path).status_code, 403)
+        # Department admins read it but cannot delete it.
+        self.assertEqual(self.client_for(self.admin).delete(path).status_code, 403)
+        self.assertEqual(self.client_for(self.admin).get('/api/surveys/uploads/999/').status_code, 404)
+
     def test_students_and_teachers_cannot_see_survey_data(self):
         self.upload('exit', [{'program': 'BSCS', 'ratings': {'1': 5}}])
         paths = ['/api/surveys/forms/?programId=BSCS', '/api/surveys/uploads/', '/api/surveys/results/?programId=BSCS&formType=exit',

@@ -1,12 +1,16 @@
 """
 Survey responses as QA gets them: Microsoft Forms "Open results in Excel" files
-for the internship feedback (supervisors, summer 2026) and the graduating exit
-survey (SP23, December 2026), written to simulation/surveys/. With --upload they
-are sent through the app's own upload endpoint as qa@test.com, the same request
-the Surveys > Upload Responses page makes, so they show under Uploaded Responses.
+for the internship feedback (supervisors, summer 2026), the graduating exit
+survey (SP23, December 2026), the alumni survey (graduates of 2024 and 2025,
+autumn 2026) and the employer survey (their employers), written to
+simulation/surveys/. With --upload they are sent through the app's own upload
+endpoint as qa@test.com, the same request the Surveys > Upload Responses page
+makes, so they show under Uploaded Responses.
 
-    python simulation/make_surveys.py            # write the two .xlsx files
+    python simulation/make_surveys.py            # write the four .xlsx files
     python simulation/make_surveys.py --upload   # ... and upload them (backend running on :8000)
+    python simulation/make_surveys.py --upload --direct --forms alumni,employer
+                                                 # upload some, in this process, no server needed
 
 Ratings follow each student's results (better students rate and are rated higher),
 and investigation and life-long learning rate lowest, as in real returns.
@@ -124,7 +128,99 @@ def exit_rows(rng, info, questions):
     return rows
 
 
+# Alumni and employer surveys (PO). The simulated students start with the SP23
+# batch, which only graduates in December 2026, so the alumni are earlier,
+# fictional batches: FA20 and SP21 (graduated 2024), FA21 and SP22 (graduated
+# 2025), surveyed in October-November 2026, and their employers.
+ALUMNI_BATCHES = [('FA20', 'Fall 2020', 2024), ('SP21', 'Spring 2021', 2024),
+                  ('FA21', 'Fall 2021', 2025), ('SP22', 'Spring 2022', 2025)]
+EMPLOYERS = ORGS + [('Systems Limited', 'Software House'), ('TechVerse Pakistan', 'Software House'),
+                    ('Mehran Data Centre', 'Corporate'), ('Ufone Digital', 'Telecom')]
+JOB_TITLES = ['Software Engineer', 'Associate Software Engineer', 'Data Analyst', 'Machine Learning Engineer',
+              'QA Engineer', 'Web Developer', 'DevOps Engineer', 'Business Analyst', 'Mobile App Developer']
+EMPLOYER_TITLES = ['Engineering Manager', 'Team Lead', 'HR Manager', 'Project Manager', 'CTO', 'Head of Data']
+ALUMNI_COMMENTS = [''] * 8 + ['-', 'No comments', 'nil', 'Add more industry-oriented electives.',
+                   'Career counselling and alumni network should be stronger.',
+                   'Soft skills training would help a lot in interviews.',
+                   'Cloud and DevOps should be part of the curriculum.',
+                   'The FYP helped me the most in my first job.', 'More focus on communication and report writing.',
+                   'Proud to be a graduate of this department.']
+EMPLOYER_COMMENTS = [''] * 6 + ['None', 'N/A', 'Good technical base, needs more practical exposure.',
+                     'Communication skills should be improved.', 'Very professional and punctual.',
+                     'Quick learner. We would like to hire more graduates from your department.',
+                     'Needs more exposure to version control and teamwork tools.',
+                     'Strong problem solving, weak documentation.']
+# Alumni rate their education lower on report writing and challenging environments;
+# employers rate knowledge high and communication lower.
+ALUMNI_ADJ = {1: 0.25, 2: 0.1, 3: -0.1, 4: 0.05, 5: 0.15, 6: -0.2, 7: 0.2,
+              8: 0.25, 9: -0.25, 10: 0.0, 11: -0.05, 12: -0.15, 13: -0.35}
+EMPLOYER_ADJ = {1: 0.2, 2: -0.1, 3: 0.15, 4: 0.1, 5: 0.2, 6: 0.0, 7: 0.05,
+                8: 0.25, 9: -0.3, 10: -0.1, 11: -0.2}
+PROGRAMS = [('BSCS', 'BS Computer Science'), ('BSAI', 'BS Artificial Intelligence'), ('BSSE', 'BS Software Engineering')]
+
+
+def person(rng, used):
+    from content.names import FEMALE, MALE, SURNAMES
+    while True:
+        name = f'{rng.choice(rng.choice([MALE, FEMALE]))} {rng.choice(SURNAMES)}'
+        if name not in used:
+            used.add(name)
+            return name
+
+
+def alumni_rows(rng, questions):
+    """Graduates of 2024 and 2025 answering in October-November 2026, with their jobs."""
+    rows, used = [], set()
+    for code, batch, grad in ALUMNI_BATCHES:
+        for prog, prog_name in PROGRAMS:
+            # BSAI admitted its first batch in Fall 2021.
+            if prog == 'BSAI' and code in ('FA20', 'SP21'):
+                continue
+            for n in rng.sample(range(1, 41), rng.randint(7, 12)):
+                z = rng.gauss(0, 1)
+                name = person(rng, used)
+                status = rng.choices(['Employed', 'Freelancer', 'Entrepreneur', 'Unemployed'], [72, 12, 5, 11])[0]
+                org, kind = rng.choice(EMPLOYERS) if status == 'Employed' else ('', '')
+                start, done = forms_time(rng, dt.date(2026, 10, 5), dt.date(2026, 11, 20))
+                rec = {'ID': len(rows) + 1, 'Start time': fmt(start), 'Completion time': fmt(done),
+                       'Email': f"{name.lower().replace(' ', '.')}{n}@gmail.com", 'Name': name,
+                       'Program': prog_name, 'Reg No': f'{code}-{prog}-{n:03d}', 'Batch': batch,
+                       'Graduation Year': grad, 'Survey Year': 2026, 'Employment Status': status,
+                       'Organization': org or ('Self-employed' if status in ('Freelancer', 'Entrepreneur') else ''),
+                       'Designation': rng.choice(JOB_TITLES) if status == 'Employed' else '',
+                       'Working Since': f'{rng.choice(["Jan", "Mar", "Jun", "Aug", "Oct"])} {grad + rng.choice([0, 0, 1])}' if org else ''}
+                for no, text in enumerate(questions, 1):
+                    rec[text] = rating(rng, 0.6 * z, ALUMNI_ADJ[no] - 0.15, 0.9)
+                rec['Comments'] = rng.choice(ALUMNI_COMMENTS)
+                rows.append(rec)
+                rec['_employed'] = status == 'Employed'
+    return rows
+
+
+def employer_rows(rng, questions, alumni):
+    """Supervisors of about half the employed alumni, rating them in November 2026."""
+    rows, used = [], set()
+    for a in alumni:
+        if not a['_employed'] or rng.random() > 0.55:
+            continue
+        start, done = forms_time(rng, dt.date(2026, 11, 2), dt.date(2026, 11, 30))
+        name = person(rng, used)
+        z = rng.gauss(0, 1)
+        rec = {'ID': len(rows) + 1, 'Start time': fmt(start), 'Completion time': fmt(done),
+               'Email': 'anonymous', 'Name': name, 'Designation': rng.choice(EMPLOYER_TITLES),
+               'Organization': a['Organization'],
+               'Organization Type': dict(EMPLOYERS).get(a['Organization'], 'Corporate'),
+               'Employee Name': a['Name'], 'Program': a['Program'], 'Graduation Year': a['Graduation Year'],
+               'Survey Year': 2026, 'Working Since': a['Working Since']}
+        for no, text in enumerate(questions, 1):
+            rec[text] = rating(rng, 0.6 * z, EMPLOYER_ADJ[no] - 0.05, 0.85)
+        rec['Comments'] = rng.choice(EMPLOYER_COMMENTS)
+        rows.append(rec)
+    return rows
+
+
 def write_xlsx(path, rows):
+    rows = [{k: v for k, v in r.items() if not k.startswith('_')} for r in rows]
     from openpyxl import Workbook
     from openpyxl.styles import Font
     wb = Workbook()
@@ -150,6 +246,16 @@ DETAIL = {
     'exit': {'program': 'Program', 'regNo': 'Reg No', 'batch': 'Batch', 'graduationYear': 'Graduation Year',
              'respondentName': 'Name', 'respondentEmail': 'Email', 'comment': 'Suggestions for improvement',
              'submittedAt': 'Completion time'},
+    'alumni': {'program': 'Program', 'year': 'Survey Year', 'regNo': 'Reg No', 'batch': 'Batch',
+               'graduationYear': 'Graduation Year', 'respondentName': 'Name', 'respondentEmail': 'Email',
+               'employmentStatus': 'Employment Status', 'organization': 'Organization',
+               'designation': 'Designation', 'workingSince': 'Working Since', 'comment': 'Comments',
+               'submittedAt': 'Completion time'},
+    'employer': {'program': 'Program', 'year': 'Survey Year', 'graduationYear': 'Graduation Year',
+                 'respondentName': 'Name', 'respondentEmail': 'Email', 'designation': 'Designation',
+                 'organization': 'Organization', 'organizationType': 'Organization Type',
+                 'employeeName': 'Employee Name', 'workingSince': 'Working Since', 'comment': 'Comments',
+                 'submittedAt': 'Completion time'},
 }
 
 
@@ -161,16 +267,25 @@ def read_xlsx(path):
     return [dict(zip(headers, r)) for r in it]
 
 
-def upload(form, path, questions, year):
+def upload(form, path, questions, year, direct=False):
     rows = read_xlsx(path)
     payload_rows = []
     for r in rows:
         out = {k: ('' if r.get(col) is None else str(r.get(col))) for k, col in DETAIL[form].items()}
         out['ratings'] = {str(no): r[text] for no, text in enumerate(questions, 1)}
         payload_rows.append(out)
-    login = post('/auth/login/', {'email': 'qa@test.com', 'password': 'zeeshan123'})
     body = {'formType': form, 'year': year, 'fileName': os.path.basename(path), 'rows': payload_rows, 'dryRun': False}
-    res = post('/surveys/uploads/', body, login['access'])
+    if direct:
+        # The same upload view, called in this process: no backend server needed.
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from core.models import User
+        from core.survey_views import SurveyUploadView
+        request = APIRequestFactory().post('/api/surveys/uploads/', body, format='json')
+        force_authenticate(request, user=User.objects.get(email='qa@test.com'))
+        res = SurveyUploadView.as_view()(request).data
+    else:
+        login = post('/auth/login/', {'email': 'qa@test.com', 'password': 'zeeshan123'})
+        res = post('/surveys/uploads/', body, login['access'])
     print(f'  uploaded {os.path.basename(path)}: {res.get("accepted")} accepted, {res.get("skipped")} skipped, '
           f'programmes {res.get("programs")}, batches {res.get("batches")}')
 
@@ -185,6 +300,8 @@ def post(path, body, token=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--upload', action='store_true')
+    ap.add_argument('--direct', action='store_true', help='upload in this process, without the backend server')
+    ap.add_argument('--forms', default='internship,exit,alumni,employer', help='which forms to upload')
     ap.add_argument('--db')
     args = ap.parse_args()
     sc.setup_django(args.db)
@@ -208,9 +325,22 @@ def main():
             per[r['Program']] += 1
         print(f'{title}.xlsx: {len(rows)} responses {dict(per)}')
         files.append((form, path, questions, year))
+    # PO surveys: alumni of 2024 and 2025, then their employers.
+    alumni = alumni_rows(rng, SURVEY_FORMS['alumni']['questions'])
+    employers = employer_rows(rng, SURVEY_FORMS['employer']['questions'], alumni)
+    for form, title, rows in [('alumni', 'Alumni Survey 2026', alumni), ('employer', 'Employer Survey 2026', employers)]:
+        path = os.path.join(OUT, f'{title}.xlsx')
+        write_xlsx(path, rows)
+        per = defaultdict(int)
+        for r in rows:
+            per[(r['Program'], r['Graduation Year'])] += 1
+        print(f'{title}.xlsx: {len(rows)} responses {dict(per)}')
+        files.append((form, path, SURVEY_FORMS[form]['questions'], ''))
     if args.upload:
+        wanted = set(args.forms.split(','))
         for f in files:
-            upload(*f)
+            if f[0] in wanted:
+                upload(*f, direct=args.direct)
 
 
 if __name__ == '__main__':

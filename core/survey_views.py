@@ -313,9 +313,75 @@ class SurveyUploadView(APIView):
         return Response({'id': upload.id, **summary}, status=status.HTTP_201_CREATED)
 
 
+# The details an uploaded response can have, in the order a file shows them:
+# (key in the response, column heading, model field).
+UPLOAD_DETAILS = [
+    ('respondentName', 'Name', 'respondent_name'),
+    ('respondentEmail', 'Email', 'respondent_email'),
+    ('program', 'Program', None),
+    ('regNo', 'Reg No', 'reg_no'),
+    ('batch', 'Batch', 'batch'),
+    ('section', 'Section', 'section'),
+    ('graduationYear', 'Graduation Year', 'graduation_year'),
+    ('period', 'Year', 'period'),
+    ('supervisorName', 'Supervisor Name', 'supervisor_name'),
+    ('employeeName', 'Employee Name', 'employee_name'),
+    ('designation', 'Designation', 'designation'),
+    ('organization', 'Organization', 'organization'),
+    ('organizationType', 'Organization Type', 'organization_type'),
+    ('workingSince', 'Working Since', 'working_since'),
+    ('employmentStatus', 'Employment Status', 'employment_status'),
+    ('submittedAt', 'Submitted At', 'submitted_at'),
+]
+
+
 class SurveyUploadDetailView(APIView):
-    """DELETE /api/surveys/uploads/<id>/"""
-    permission_classes = [IsQA]
+    """
+    GET    /api/surveys/uploads/<id>/  the file's responses, to view or download
+    DELETE /api/surveys/uploads/<id>/
+
+    GET returns the details the file has (columns empty in every response are
+    left out), the form's questions, and one row per response with its ratings.
+    """
+
+    def get_permissions(self):
+        return [IsDeptAdminOrQA()] if self.request.method == 'GET' else [IsQA()]
+
+    def get(self, request, upload_id):
+        uploads = SurveyUpload.objects.select_related('uploaded_by', 'department')
+        if request.user.role != 'admin':
+            uploads = uploads.filter(department=_user_department(request.user))
+        upload = uploads.filter(pk=upload_id).first()
+        if not upload:
+            return Response({'error': 'Upload not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        responses = list(upload.responses.select_related('program'))
+        rows = []
+        for r in responses:
+            row = {key: (r.program.name if r.program else 'Not specified') if field is None else (getattr(r, field) or '')
+                   for key, _, field in UPLOAD_DETAILS}
+            if not r.period:
+                row['period'] = r.year
+            row['ratings'] = r.ratings or {}
+            row['comment'] = r.comment
+            rows.append(row)
+        details = [{'key': key, 'label': heading} for key, heading, _ in UPLOAD_DETAILS
+                   if any(row[key] not in ('', None) for row in rows)]
+        return Response({
+            'id':         upload.id,
+            'formType':   upload.form_type,
+            'formTitle':  upload.get_form_type_display(),
+            'usedFor':    SURVEY_FORMS[upload.form_type]['usedFor'],
+            'fileName':   upload.file_name,
+            'uploadedAt': upload.uploaded_at,
+            'uploadedBy': upload.uploaded_by.get_full_name() if upload.uploaded_by else '',
+            'years':      sorted({r.year for r in responses}),
+            'details':    details,
+            'questions':  [{'no': i, 'text': text}
+                           for i, text in enumerate(form_questions(upload.department, upload.form_type), start=1)],
+            'hasComments': any(row['comment'] for row in rows),
+            'rows':       rows,
+        })
 
     def delete(self, request, upload_id):
         upload = SurveyUpload.objects.filter(pk=upload_id, department=_user_department(request.user)).first()
