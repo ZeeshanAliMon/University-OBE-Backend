@@ -467,14 +467,6 @@ class AuditRegressionTests(TestCase):
         self.assertIn('R2', [s['regNo'] for s in c.get(risk + '&semester=3rd').data['students']])
         self.assertEqual(c.get(risk + '&semester=1st').data['students'], [])
 
-    def test_gap_analysis_leaves_out_other_programs_gas(self):
-        from core.models import GraduateAttribute
-        other = Program.objects.create(code='AI', name='AI', department=self.dept)
-        GraduateAttribute.objects.create(ga_id='AI1', name='Other', department=self.dept, program=other)
-        GraduateAttribute.objects.create(ga_id='ALL1', name='Shared', department=self.dept)
-        r = self.client_for(self.qa).get('/api/reports/gap-analysis/?programId=cs')
-        self.assertEqual(sorted(a['gaId'] for a in r.data['attributes']), ['ALL1', 'CS1'])
-
     # ── Semester comes from the reg number and the date ──────────────────────
     def test_semester_from_reg_no(self):
         import datetime

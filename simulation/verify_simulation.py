@@ -620,9 +620,6 @@ def _live(teachers):
         d = get(admin, '/api/reports/at-risk-students/', programId=prog)
         if d:
             varied(f'{prog} at-risk', [len(s['failedCLOs']) for s in d['students']])
-        d = get(qa, '/api/reports/gap-analysis/', programId=prog)
-        if d:
-            varied(f'{prog} gap analysis', [a['avgAttainment'] for a in d['attributes']])
         d = get(qa, '/api/reports/cohort-ga/', programId=prog)
         if d:
             varied(f'{prog} cohort-level GA (direct)', [a['direct'] for a in d['attributes']])

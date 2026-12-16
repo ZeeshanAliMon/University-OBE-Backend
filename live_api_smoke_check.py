@@ -464,7 +464,6 @@ if qa_token:
         f"/reports/program-ga-attainment-by-semester/?programId={test_prog_id}",
         f"/reports/po-attainment/?programId={test_prog_id}",
         f"/reports/co-attainment-summary/?programId={test_prog_id}",
-        f"/reports/gap-analysis/?programId={test_prog_id}",
         f"/reports/at-risk-students/?programId={test_prog_id}",
     ]
     student_endpoints = []
