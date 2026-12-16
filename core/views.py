@@ -36,7 +36,7 @@ from .serializers import (
     CourseWriteSerializer, CLOWriteSerializer,
     TeacherWriteSerializer, StudentWriteSerializer,
 )
-from .surveys import SURVEY_KPI, batch_code, graduation_years, indirect_ga, indirect_po
+from .surveys import SURVEY_KPI, batch_code, batch_graduation_year, batch_sort_key, graduation_years, indirect_ga, indirect_po
 from .permissions import IsQA, IsQAOrReadOnly, IsInstructor, IsAdmission, IsDeptAdmin, IsDeptAdminOrQA, IsStaffReport, IsInstructorOrStaffReport
 
 logger = logging.getLogger(__name__)
@@ -4026,10 +4026,14 @@ class POAttainmentView(APIView):
             contributing_gas = []
             for mapping in po.ga_mappings.all():
                 ga = mapping.graduate_attribute
+                summary = _direct_ga_summary(ga_courses.get(ga.ga_id, []))
                 contributing_gas.append({
                     'gaId':              ga.ga_id,
                     'gaName':            ga.name,
-                    'attainmentPercent': _direct_ga_summary(ga_courses.get(ga.ga_id, []))['averageAttainment'],
+                    'attainmentPercent': summary['averageAttainment'],
+                    'mappedCourses':     summary['contributingCoursesCount'],
+                    'coursesAttained':   summary['coursesAttained'],
+                    'kpiMet':            summary['kpiMet'],
                 })
             direct = (round(sum(g['attainmentPercent'] for g in contributing_gas) / len(contributing_gas), 1)
                       if contributing_gas else 0)
@@ -4042,12 +4046,15 @@ class POAttainmentView(APIView):
                 'contributingGAs': contributing_gas,
                 'indirectPercent': survey['percent'] if survey else None,
                 'indirectStatus':  met(survey['percent']) if survey else None,
+                'alumniPercent':   survey['alumni'] if survey else None,
+                'employerPercent': survey['employer'] if survey else None,
                 'questions':       survey['questions'] if survey else [],
             })
 
         return Response({
             'programId':       program.code.lower(),
             'programName':     program.name,
+            'attainmentThreshold': ATTAINMENT_THRESHOLD,
             'graduationYear':  graduation_year,
             'graduationYears': graduation_years(program),
             'responseCounts':  response_counts,
@@ -4441,6 +4448,90 @@ class CohortLevelGAView(APIView):
             'responseCounts':      response_counts,
             'attainmentThreshold': ATTAINMENT_THRESHOLD,
             'attributes':          attributes,
+        })
+
+
+class CohortLevelPOView(APIView):
+    """
+    GET /api/reports/cohort-po/?programId=bscs
+
+    Cohort Level PO Attainment for the program's graduated batches:
+      - direct: the average of the cohort's direct results of the GAs mapped to
+        the PO (marks of the graduated students only; GAs without assessed
+        courses are left out)
+      - indirect: the alumni and employer surveys of graduates of the years
+        those batches graduated
+      - combined by the department's weights, as for Cohort Level GA.
+    Survey data, so QA and department admins only.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request):
+        program_id = request.query_params.get('programId', '').strip()
+        if not program_id:
+            return Response({'error': 'programId is required'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            program = Program.objects.select_related('department').get(code__iexact=program_id)
+        except Program.DoesNotExist:
+            return Response({'error': f'Program "{program_id}" not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        direct_weight = program.department.direct_weight
+        indirect_weight = 100 - direct_weight
+        graduated = _graduated_batches(program)
+        reg_nos = set().union(*graduated.values()) if graduated else set()
+        years = sorted({y for y in (batch_graduation_year(b) for b in graduated) if y})
+        best, titles = _course_ga_best(_program_offerings(program), reg_nos=reg_nos) if graduated else ({}, {})
+        ga_courses = _direct_ga_courses(best, titles)
+        if years:
+            indirect, response_counts = indirect_po(program, graduation_years=years)
+        else:
+            indirect, response_counts = {}, {'alumni': 0, 'employer': 0}
+
+        pos = []
+        for po in program.objectives.prefetch_related('ga_mappings__graduate_attribute').all():
+            gas = []
+            for mapping in po.ga_mappings.all():
+                ga = mapping.graduate_attribute
+                courses = ga_courses.get(ga.ga_id, [])
+                summary = _direct_ga_summary(courses)
+                gas.append({'gaId': ga.ga_id, 'gaName': ga.name,
+                            'direct': summary['averageAttainment'] if courses else None,
+                            'mappedCourses': summary['contributingCoursesCount'],
+                            'coursesAttained': summary['coursesAttained']})
+            assessed = [g['direct'] for g in gas if g['direct'] is not None]
+            direct = round(sum(assessed) / len(assessed), 2) if assessed else None
+            survey = indirect.get(po.code)
+            indirect_value = survey['percent'] if survey else None
+            combined = None
+            if (direct is not None or not direct_weight) and (indirect_value is not None or not indirect_weight):
+                combined = round(((direct or 0) * direct_weight + (indirect_value or 0) * indirect_weight) / 100, 2)
+            pos.append({
+                'id':              po.code,
+                'text':            po.description,
+                'contributingGAs': gas,
+                'direct':          direct,
+                'directMet':       direct is not None and direct >= ATTAINMENT_THRESHOLD,
+                'alumni':          survey['alumni'] if survey else None,
+                'employer':        survey['employer'] if survey else None,
+                'indirect':        indirect_value,
+                'indirectMet':     indirect_value is not None and indirect_value >= SURVEY_KPI,
+                'combined':        combined,
+                'attained':        combined is not None and combined >= ATTAINMENT_THRESHOLD,
+            })
+
+        return Response({
+            'programId':           program.code.lower(),
+            'programName':         program.name,
+            'programCode':         program.code.upper(),
+            'departmentName':      program.department.name,
+            'graduatedBatches':    sorted(graduated, key=batch_sort_key),
+            'graduationYears':     years,
+            'directWeight':        direct_weight,
+            'indirectWeight':      indirect_weight,
+            'studentCount':        len(reg_nos),
+            'responseCounts':      response_counts,
+            'attainmentThreshold': ATTAINMENT_THRESHOLD,
+            'pos':                 pos,
         })
 
 

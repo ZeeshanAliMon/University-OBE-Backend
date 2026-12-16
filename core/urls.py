@@ -55,6 +55,7 @@ from .views import (
     GapAnalysisView,
     CLOCQIReportView,
     CohortLevelGAView,
+    CohortLevelPOView,
 )
 from .survey_views import (
     SurveyAlumniReportView, SurveyAnalysisView, SurveyFormsView, SurveyMappingView, SurveyQuestionView,
@@ -134,6 +135,7 @@ urlpatterns = [
     path('reports/gap-analysis/',          GapAnalysisView.as_view(),          name='report_gap_analysis'),
     path('reports/clo-cqi/',               CLOCQIReportView.as_view(),         name='report_clo_cqi'),
     path('reports/cohort-ga/',             CohortLevelGAView.as_view(),        name='report_cohort_ga'),
+    path('reports/cohort-po/',             CohortLevelPOView.as_view(),        name='report_cohort_po'),
 
     # Surveys (indirect assessment)
     path('surveys/forms/',                 SurveyFormsView.as_view(),          name='survey_forms'),

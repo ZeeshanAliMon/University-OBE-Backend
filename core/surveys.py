@@ -234,17 +234,19 @@ def _pct(ok, n):
     return round(ok / n * 100, 2) if n else None
 
 
-def question_results(program, form_type, year=None, batches=None, graduation_year=None):
+def question_results(program, form_type, year=None, batches=None, graduation_year=None, graduation_years=None):
     """
     One row per (question, target), pooled over the form's uploads. Each upload
     counts under the mapping saved with it, so changing a mapping leaves past
-    results as they were.
+    results as they were. graduation_years limits it to graduates of those years.
     """
     responses = SurveyResponse.objects.filter(program=program, upload__form_type=form_type).select_related('upload')
     if year:
         responses = responses.filter(year=year)
     if graduation_year:
         responses = responses.filter(graduation_year=graduation_year)
+    if graduation_years is not None:
+        responses = responses.filter(graduation_year__in=graduation_years)
     if batches is not None:
         responses = responses.filter(batch__in=batches)
 
@@ -305,17 +307,25 @@ def indirect_ga(program, batches=None):
     return out, counts
 
 
-def indirect_po(program, graduation_year=None):
-    """{po_code: {percent, questions}} over the alumni and employer questions mapped to the PO."""
+def indirect_po(program, graduation_year=None, graduation_years=None):
+    """
+    {po_code: {percent, alumni, employer, questions}} over the alumni and employer
+    questions mapped to the PO: percent is the average of all its questions'
+    percentages, alumni and employer the average of each survey's alone (None
+    when that survey has no question or response for it).
+    """
     out = {}
     counts = {}
     for f in PO_FORMS:
-        results, counts[f] = target_results(program, f, graduation_year=graduation_year)
+        results, counts[f] = target_results(program, f, graduation_year=graduation_year, graduation_years=graduation_years)
         for po, r in results.items():
             row = out.setdefault(po, {'questions': []})
             row['questions'] += [{**q, 'formType': f} for q in r['questions']]
     for row in out.values():
         row['percent'] = round(sum(q['percent'] for q in row['questions']) / len(row['questions']), 2)
+        for f in PO_FORMS:
+            own = [q['percent'] for q in row['questions'] if q['formType'] == f]
+            row[f] = round(sum(own) / len(own), 2) if own else None
     return out, counts
 
 
