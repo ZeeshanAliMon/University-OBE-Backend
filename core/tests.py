@@ -417,6 +417,34 @@ class AuditRegressionTests(TestCase):
         self.assertEqual(self.client_for(self.ua).get('/api/admin/course-results/', {'courseId': 'ic-a'}).status_code, 403)
         self.assertEqual(self.client_for(self.qa).get('/api/admin/course-results/', {'courseId': 'ic-a'}).status_code, 200)
 
+    def test_closed_courses_are_listed_and_opened_for_own_department_only(self):
+        from core.models import DeptAdminProfile
+        self.assertEqual(self.client_for(self.da).get('/api/admin/closed-courses/').data, [])
+        self.assertEqual(self.client_for(self.da).get('/api/admin/closed-courses/ic-a/').status_code, 404)  # not closed yet
+
+        self._mark_absent('R3', 'absent')
+        self.assertEqual(self._submit().status_code, 200)
+        self.assertEqual(self.client_for(self.da).post('/api/admin/finalize-course/', {'courseId': 'ic-a'},
+                                                       format='json').status_code, 200)
+        listed = self.client_for(self.da).get('/api/admin/closed-courses/').data
+        self.assertEqual([c['id'] for c in listed], ['ic-a'])
+        self.assertEqual(listed[0]['students'], 3)
+        detail = self.client_for(self.da).get('/api/admin/closed-courses/ic-a/')
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual((detail.data['id'], detail.data['status']), ('ic-a', 'closed'))
+        self.assertEqual(len(detail.data['students']), 3)
+        # Nobody changes a closed course, the department included.
+        self.assertEqual(self.client_for(self.da).post('/api/instructor/courses/ic-a/clos/', {'code': 'CLO-9'},
+                                                       format='json').status_code, 400)
+
+        other = Department.objects.create(dept_id='EE', name='Electrical')
+        u = User.objects.create(username='ee@x.com', email='ee@x.com', role='dept_admin')
+        DeptAdminProfile.objects.create(user=u, employee_id='DA2', department=other)
+        self.assertEqual(self.client_for(u).get('/api/admin/closed-courses/').data, [])
+        self.assertEqual(self.client_for(u).get('/api/admin/closed-courses/ic-a/').status_code, 404)
+        self.assertEqual(self.client_for(self.ua).get('/api/admin/closed-courses/ic-a/').status_code, 403)
+        self.assertEqual(self.client_for(self.qa).get('/api/admin/closed-courses/ic-a/').status_code, 200)
+
     def test_withdrawn_student_gets_w_and_leaves_gpa_and_reports(self):
         from core.models import FinalResult, Student
         self._mark_absent('R2', 'withdrawn')

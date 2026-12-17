@@ -3355,7 +3355,7 @@ class CLOListView(APIView):
         course = self._get_course(request, frontend_id)
         if not course:
             return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
-        if request.user.role == 'instructor' and _teacher_lock_message(course):
+        if (request.user.role == 'instructor' or course.status == 'closed') and _teacher_lock_message(course):
             return Response({'error': _teacher_lock_message(course)}, status=status.HTTP_400_BAD_REQUEST)
 
         ws = CLOWriteSerializer(data=request.data)
@@ -3440,7 +3440,7 @@ class CLODetailView(APIView):
         clo = self._get(request, frontend_id, clo_id)
         if not clo:
             return Response({'error': 'CLO not found'}, status=status.HTTP_404_NOT_FOUND)
-        if request.user.role == 'instructor' and _teacher_lock_message(clo.course):
+        if (request.user.role == 'instructor' or clo.course.status == 'closed') and _teacher_lock_message(clo.course):
             return Response({'error': _teacher_lock_message(clo.course)}, status=status.HTTP_400_BAD_REQUEST)
 
         data = request.data
@@ -3470,7 +3470,7 @@ class CLODetailView(APIView):
         clo = self._get(request, frontend_id, clo_id)
         if not clo:
             return Response({'error': 'CLO not found'}, status=status.HTTP_404_NOT_FOUND)
-        if request.user.role == 'instructor' and _teacher_lock_message(clo.course):
+        if (request.user.role == 'instructor' or clo.course.status == 'closed') and _teacher_lock_message(clo.course):
             return Response({'error': _teacher_lock_message(clo.course)}, status=status.HTTP_400_BAD_REQUEST)
         clo.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -5121,6 +5121,69 @@ class CourseResultsPreviewView(APIView):
                 'grades':       distribution,
             },
         })
+
+
+def _closed_courses_for(user):
+    """The finalized course offerings a dept admin (own department) or QA (all) may view."""
+    qs = InstructorCourse.objects.filter(status='closed')
+    if user.role == 'dept_admin':
+        department = get_admin_department(user)
+        if not department:
+            return qs.none()
+        qs = qs.filter(department=department)
+    return qs
+
+
+class ClosedCourseListView(APIView):
+    """
+    GET /api/admin/closed-courses/
+
+    The department's finalized courses, newest term first, with a summary of
+    the grades written to the transcript. Read-only.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request):
+        offerings = _closed_courses_for(request.user).select_related(
+            'program', 'instructor__user',
+        ).prefetch_related('final_results', 'students')
+        data = []
+        for ic in sorted(offerings, key=lambda c: (_term_sort_key(c.academic_year), c.code), reverse=True):
+            finals = [r for r in ic.final_results.all() if r.grade_letter != 'W']
+            data.append({
+                'id':           ic.frontend_id,
+                'code':         ic.code,
+                'title':        ic.title,
+                'programCode':  ic.program.code.upper() if ic.program_id else '',
+                'academicYear': ic.academic_year,
+                'instructor':   ic.instructor.user.get_full_name() or ic.instructor.user.email,
+                'isHistorical': ic.is_historical,
+                'submittedAt':  ic.submitted_at,
+                'closedAt':     ic.closed_at,
+                'students':     len(ic.students.all()),
+                'average':      round(sum(r.final_percentage for r in finals) / len(finals), 2) if finals else None,
+                'failed':       sum(1 for r in finals if r.grade_letter == 'F'),
+            })
+        return Response(data)
+
+
+class ClosedCourseDetailView(APIView):
+    """
+    GET /api/admin/closed-courses/<frontend_id>/
+
+    One finalized course in the same shape as a teacher's course, so the
+    department can open it on the teacher's screen and see every report.
+    There is no write endpoint: a closed course cannot be edited.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request, frontend_id):
+        ic = prefetch_instructor_course(
+            _closed_courses_for(request.user).filter(frontend_id=frontend_id)
+        ).first()
+        if not ic:
+            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(InstructorCourseSerializer(ic).data)
 
 
 def _finalize_offering(ic, user):
