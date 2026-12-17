@@ -108,7 +108,7 @@ def _weighted_pick(rng, items, weight):
 
 
 def build_paper(outline, template_key, rng, previous=None, attempts=40):
-    """previous: {(key, no): set of names} of the same course+program last term."""
+    """previous: {(key, no): set of question texts} of the same course+program last term."""
     last_err = None
     for _ in range(attempts):
         try:
@@ -118,7 +118,7 @@ def build_paper(outline, template_key, rng, previous=None, attempts=40):
             continue
         if previous:
             same = [u for u in units if u['key'] in ('M', 'F')
-                    and {q['name'] for q in u['questions']} == previous.get((u['key'], u['no']))]
+                    and {q['text'] for q in u['questions']} == previous.get((u['key'], u['no']))]
             if same:
                 last_err = PaperError('identical exam to previous term')
                 continue
@@ -225,13 +225,12 @@ def _pick_report(u, cands, rng, n_weeks, weeks_used):
     picked = [{'clo': exp['clo'], 'size': 'M', 'text': n} for n in names]
     weights = [1.0] * len(picked) if len(picked) == 1 else [0.45, 0.55]
     marks = split_marks(weights, u['total'], rng)
-    u['questions'] = [{'name': x['text'], 'marks': m, 'clo': x['clo'], 'size': x['size']}
-                      for x, m in zip(picked, marks)]
+    u['questions'] = [{'name': f'Q{i}', 'text': x['text'], 'marks': m, 'clo': x['clo'], 'size': x['size']}
+                      for i, (x, m) in enumerate(zip(picked, marks), start=1)]
 
 
 def _assign_marks(u, picked, rng, post):
     key = u['key']
-    numbered = key in WRITTEN_KEYS or key == 'V'
     weights = []
     for x in picked:
         w = SIZES[x['size']] * rng.uniform(0.85, 1.15)
@@ -243,15 +242,9 @@ def _assign_marks(u, picked, rng, post):
         marks = _favour_post_mid(picked, marks, post)
     qs = []
     for i, (x, m) in enumerate(zip(picked, marks), start=1):
-        if numbered:
-            name = f'Q{i}: {x["text"]}'
-        elif key == 'LP':
-            name = f'Task {i}: {x["text"]}'
-        else:
-            name = x['text']
-        if len(name) > 200:
-            raise PaperError(f'name too long: {name}')
-        qs.append({'name': name, 'marks': m, 'clo': x['clo'], 'size': x['size']})
+        # Questions are named by number only; the text stays in the outline.
+        name = f'Q{i}'
+        qs.append({'name': name, 'text': x['text'], 'marks': m, 'clo': x['clo'], 'size': x['size']})
     u['questions'] = qs
 
 
@@ -279,9 +272,9 @@ def _favour_post_mid(picked, marks, post):
 
 
 def _check_offering(units, all_clos, post):
-    names = [q['name'] for u in units for q in u['questions']]
+    names = [q['text'] for u in units for q in u['questions']]   # no question used twice
     if len(names) != len(set(names)):
-        raise PaperError('duplicate question name')
+        raise PaperError('duplicate question')
     for u in units:
         if abs(sum(q['marks'] for q in u['questions']) - u['total']) > 1e-9:
             raise PaperError(f"{u['key']}{u['no']}: marks do not add up")

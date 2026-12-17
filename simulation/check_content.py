@@ -60,7 +60,7 @@ def check_course(code, o):
             prev = None
             continue
         ok += 1
-        prev = {(u['key'], u['no']): {q['name'] for q in u['questions']} for u in units}
+        prev = {(u['key'], u['no']): {q['text'] for q in u['questions']} for u in units}
         for u in units:
             pname, _ = paper.pool_for(o, tmpl, u['key'])
             if pname == 'reports':

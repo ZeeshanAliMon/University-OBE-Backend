@@ -512,7 +512,7 @@ class Simulation:
         tmpl = COURSE_META[code][3]
         rng = R('paper', t, code, prog)
         units = paper.build_paper(o, tmpl, rng, previous=self.prev_papers.get((code, prog)))
-        self.prev_papers[(code, prog)] = {(u['key'], u['no']): {q['name'] for q in u['questions']} for u in units}
+        self.prev_papers[(code, prog)] = {(u['key'], u['no']): {q['text'] for q in u['questions']} for u in units}
         cal = calendar(t)
         crng = R('dates', t, code, prog)
         assign_at = rand_dt(crng, *cal['assign'])
