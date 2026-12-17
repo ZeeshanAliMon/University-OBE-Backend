@@ -53,7 +53,7 @@ from .views import (
     COAttainmentSummaryView,
     POAttainmentView,
     AtRiskStudentsView,
-    CLOCQIReportView,
+    CLOCQIReportView, InstructorCQIReportView,
     CohortLevelGAView,
     CohortLevelPOView,
 )
@@ -81,6 +81,7 @@ urlpatterns = [
 
     path('instructor/profile/', InstructorProfileView.as_view(), name='instructor_profile'),
     path('instructor/courses/', InstructorCourseView.as_view(),  name='instructor_courses'),
+    path('instructor/clo-cqi/', InstructorCQIReportView.as_view(), name='instructor_clo_cqi'),
     path('instructor/past-courses/', InstructorPastCoursesView.as_view(), name='instructor_past_courses'),
     path('instructor/past-courses/<str:frontend_id>/', InstructorPastCourseDetailView.as_view(), name='instructor_past_course_detail'),
     path('instructor/courses/<str:frontend_id>/', InstructorCourseView.as_view(), name='instructor_course_detail'),

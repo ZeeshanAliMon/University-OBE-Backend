@@ -495,6 +495,18 @@ class AuditRegressionTests(TestCase):
         self.assertEqual(len(c.get(url + '&semester=3rd').data['courses']), 1)
         self.assertEqual(c.get(url + '&semester=1st').data['courses'], [])
 
+    def test_instructor_cqi_covers_own_active_courses_only(self):
+        c = self.client_for(self.ua)
+        r = c.get('/api/instructor/clo-cqi/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([x['courseCode'] for x in r.data['courses']], ['CS12'])
+        clo1 = [x for x in r.data['courses'][0]['clos'] if x['code'] == 'CLO-1'][0]
+        self.assertEqual(clo1['passed'], 1)                       # R1 8/10 passes, R2 2/10 fails
+        self.assertEqual(self.client_for(self.qa).get('/api/instructor/clo-cqi/').status_code, 403)
+        self._mark_absent('R3', 'absent')
+        self.assertEqual(self._submit().status_code, 200)         # submitted -> no longer active
+        self.assertEqual(c.get('/api/instructor/clo-cqi/').data['courses'], [])
+
     # ── Reports hold up on realistic data ────────────────────────────────────
     def test_program_wide_views_survive_many_questions(self):
         # SQLite refused the marks -> question prefetch once it spanned this many questions.

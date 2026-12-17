@@ -4062,6 +4062,74 @@ class POAttainmentView(APIView):
         })
 
 
+def _clo_cqi_courses(offerings, semester_of):
+    """
+    CLO CQI rows for course offerings: per offering, how many students passed
+    and failed each CLO (attainment on its mapped questions >= ATTAINMENT_THRESHOLD).
+    offerings need instructor__user, program, clos, obe_questions and students loaded.
+    """
+    # One query for every mark of every offering: { (student_pk, question_pk): score }
+    all_question_ids = [q.pk for ic in offerings for q in ic.obe_questions.all()]
+    score_of = {
+        (m.student_id, m.question_id): m.score
+        for m in OBEStudentMark.objects.filter(question_id__in=all_question_ids).exclude(student__result_status='withdrawn')
+    }
+
+    def natural_key(code):
+        return [int(t) if t.isdigit() else t for t in re.split(r'(\d+)', str(code))]
+
+    courses_data = []
+    for ic in offerings:
+        questions = list(ic.obe_questions.all())
+        students  = _graded_students(ic)
+        descriptions = {c.code: c.description for c in ic.clos.all()}
+
+        clo_codes = set(descriptions)
+        for q in questions:
+            clo_codes.update(q.mapped_clos or [])
+
+        has_data = bool(questions) and any(
+            (st.pk, q.pk) in score_of for st in students for q in questions
+        )
+
+        clos_data = []
+        for code in sorted(clo_codes, key=natural_key):
+            clo_qs = [q for q in questions if code in (q.mapped_clos or [])]
+            total_max = sum(q.max_marks for q in clo_qs)
+            passed = failed = 0
+            if total_max > 0:
+                for st in students:
+                    obtained = sum(score_of.get((st.pk, q.pk), 0.0) for q in clo_qs)
+                    if obtained / total_max * 100 >= ATTAINMENT_THRESHOLD:
+                        passed += 1
+                    else:
+                        failed += 1
+            clos_data.append({
+                'code':        code,
+                'description': descriptions.get(code, ''),
+                'passed':      passed,
+                'failed':      failed,
+                'assessed':    total_max > 0,
+            })
+
+        user = ic.instructor.user
+        courses_data.append({
+            'id':            ic.pk,
+            'courseCode':    ic.code,
+            'courseTitle':   ic.title,
+            'courseType':    ic.course_type,
+            'instructor':    user.get_full_name() or user.username,
+            'semester':      semester_of[ic.pk],
+            'academicYear':  ic.academic_year,
+            'programCode':   ic.program.code.upper() if ic.program else '',
+            'programName':   ic.program.name if ic.program else '',
+            'totalStudents': len(students),
+            'hasData':       has_data,
+            'clos':          clos_data,
+        })
+    return courses_data
+
+
 class CLOCQIReportView(APIView):
     """
     GET /api/reports/clo-cqi/?departmentId=ee&programId=bsee&academicYear=Fall-2025&semester=3rd
@@ -4134,65 +4202,7 @@ class CLOCQIReportView(APIView):
         if semester:
             offerings = [ic for ic in offerings if semester_of[ic.pk] == semester]
 
-        # One query for every mark of every offering: { (student_pk, question_pk): score }
-        all_question_ids = [q.pk for ic in offerings for q in ic.obe_questions.all()]
-        score_of = {
-            (m.student_id, m.question_id): m.score
-            for m in OBEStudentMark.objects.filter(question_id__in=all_question_ids).exclude(student__result_status='withdrawn')
-        }
-
-        def natural_key(code):
-            return [int(t) if t.isdigit() else t for t in re.split(r'(\d+)', str(code))]
-
-        courses_data = []
-        for ic in offerings:
-            questions = list(ic.obe_questions.all())
-            students  = _graded_students(ic)
-            descriptions = {c.code: c.description for c in ic.clos.all()}
-
-            clo_codes = set(descriptions)
-            for q in questions:
-                clo_codes.update(q.mapped_clos or [])
-
-            has_data = bool(questions) and any(
-                (st.pk, q.pk) in score_of for st in students for q in questions
-            )
-
-            clos_data = []
-            for code in sorted(clo_codes, key=natural_key):
-                clo_qs = [q for q in questions if code in (q.mapped_clos or [])]
-                total_max = sum(q.max_marks for q in clo_qs)
-                passed = failed = 0
-                if total_max > 0:
-                    for st in students:
-                        obtained = sum(score_of.get((st.pk, q.pk), 0.0) for q in clo_qs)
-                        if obtained / total_max * 100 >= ATTAINMENT_THRESHOLD:
-                            passed += 1
-                        else:
-                            failed += 1
-                clos_data.append({
-                    'code':        code,
-                    'description': descriptions.get(code, ''),
-                    'passed':      passed,
-                    'failed':      failed,
-                    'assessed':    total_max > 0,
-                })
-
-            user = ic.instructor.user
-            courses_data.append({
-                'id':            ic.pk,
-                'courseCode':    ic.code,
-                'courseTitle':   ic.title,
-                'courseType':    ic.course_type,
-                'instructor':    user.get_full_name() or user.username,
-                'semester':      semester_of[ic.pk],
-                'academicYear':  ic.academic_year,
-                'programCode':   ic.program.code.upper() if ic.program else '',
-                'programName':   ic.program.name if ic.program else '',
-                'totalStudents': len(students),
-                'hasData':       has_data,
-                'clos':          clos_data,
-            })
+        courses_data = _clo_cqi_courses(offerings, semester_of)
 
         return Response({
             'departmentId':        dept_id,
@@ -4200,6 +4210,34 @@ class CLOCQIReportView(APIView):
             'attainmentThreshold': ATTAINMENT_THRESHOLD,
             'academicYears':       academic_years,
             'courses':             courses_data,
+        })
+
+
+class InstructorCQIReportView(APIView):
+    """
+    GET /api/instructor/clo-cqi/
+
+    The CLO CQI report for the teacher's own active courses (the ones still
+    on their dashboard), in the same shape as /api/reports/clo-cqi/.
+    """
+    permission_classes = [IsInstructor]
+
+    def get(self, request):
+        profile = get_instructor_profile(request.user)
+        if not profile:
+            return Response({'error': 'Instructor profile not found'}, status=status.HTTP_403_FORBIDDEN)
+        offerings = list(
+            InstructorCourse.objects.filter(
+                instructor=profile, status='active', submitted_at__isnull=True, is_historical=False,
+            ).select_related('instructor__user', 'program', 'department')
+             .prefetch_related('clos', 'obe_questions', 'students')
+             .order_by('code', 'course_type')
+        )
+        plan_cache = {}
+        semester_of = {ic.pk: ic.semester or _plan_semester(ic.program_id, ic.code, plan_cache) for ic in offerings}
+        return Response({
+            'attainmentThreshold': ATTAINMENT_THRESHOLD,
+            'courses':             _clo_cqi_courses(offerings, semester_of),
         })
 
 
