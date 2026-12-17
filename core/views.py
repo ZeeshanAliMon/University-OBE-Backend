@@ -5024,6 +5024,105 @@ class FinalizeCourseView(APIView):
         })
 
 
+class CourseResultsPreviewView(APIView):
+    """
+    GET /api/admin/course-results/?courseId=<frontend_id>
+
+    A course offering's results as the department admin reviews them before
+    finalizing, read-only: each student's marks per assessment category, total
+    and grade, computed exactly as finalizing computes them (so what is shown is
+    what will be written), and each CLO's attainment. A closed course shows the
+    grades already written to the transcript.
+
+    Dept admins of the course's department, and QA.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request):
+        course_id = request.query_params.get('courseId', '').strip()
+        ic = prefetch_instructor_course(
+            InstructorCourse.objects.filter(frontend_id=course_id).select_related('instructor__user')
+        ).prefetch_related('clos__mapped_ga').first() if course_id else None
+        if not ic:
+            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+        department = get_admin_department(request.user) if request.user.role == 'dept_admin' else None
+        if request.user.role == 'dept_admin' and (not department or ic.department_id != department.id):
+            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        questions = list(ic.obe_questions.all())
+        categories = [{'name': c.name, 'percentage': c.percentage}
+                      for c in (ic.catalog_course.markscategories.all() if ic.catalog_course_id else []) if c.percentage > 0]
+        clo_list = list(ic.clos.all())
+        written = {}
+        if ic.status == 'closed':
+            written = {r.student_reg_no: r for r in FinalResult.objects.filter(source_course=ic)}
+
+        students = []
+        for s in ic.students.all():
+            sheet = _sheet_course_total(s)
+            grade, points = _get_grade(sheet['total'], ic)
+            pct = round(sheet['total'], 2)
+            clos = _clo_attainments_for_student(s, questions)
+            if s.result_status == 'withdrawn':
+                grade, points, clos = 'W', 0.0, {}
+            final = written.get(s.reg_no)
+            if final:
+                grade, points, pct = final.grade_letter, final.grade_points, float(final.final_percentage)
+            students.append({
+                'regNo':        s.reg_no,
+                'name':         s.name,
+                'resultStatus': s.result_status or '',
+                'categories':   {name: round(v['obtained'], 2) for name, v in sheet['categories'].items()},
+                'total':        pct,
+                'grade':        grade,
+                'gradePoints':  points,
+                'clos':         clos,
+            })
+
+        graded = [s for s in students if s['grade'] != 'W']
+        clos_out = []
+        for clo in clo_list:
+            values = [s['clos'][clo.code] for s in graded if clo.code in s['clos']]
+            attained = sum(1 for v in values if v >= ATTAINMENT_THRESHOLD)
+            clos_out.append({
+                'code':          clo.code,
+                'description':   clo.description or '',
+                'mappedGA':      clo.mapped_ga.ga_id if clo.mapped_ga else '',
+                'mappedGAName':  clo.mapped_ga.name if clo.mapped_ga else '',
+                'studentsAttained': attained,
+                'studentCount':  len(values),
+                'percentAttained': round(attained / len(values) * 100, 1) if values else None,
+                'attained':      bool(values) and attained / len(values) * 100 >= ATTAINMENT_THRESHOLD,
+            })
+        distribution = {}
+        for s in students:
+            distribution[s['grade']] = distribution.get(s['grade'], 0) + 1
+
+        return Response({
+            'courseId':      ic.frontend_id,
+            'code':          ic.code,
+            'title':         ic.title,
+            'academicYear':  ic.academic_year,
+            'programCode':   ic.program.code if ic.program_id else '',
+            'instructor':    ic.instructor.user.get_full_name() or ic.instructor.user.email,
+            'status':        ic.status,
+            'submittedAt':   ic.submitted_at,
+            'submissionWarnings': ic.submission_warnings or [],
+            'closedAt':      ic.closed_at,
+            'attainmentThreshold': ATTAINMENT_THRESHOLD,
+            'categories':    categories,
+            'students':      students,
+            'clos':          clos_out,
+            'summary': {
+                'students':     len(students),
+                'graded':       len(graded),
+                'failed':       sum(1 for s in graded if s['grade'] == 'F'),
+                'average':      round(sum(s['total'] for s in graded) / len(graded), 2) if graded else None,
+                'grades':       distribution,
+            },
+        })
+
+
 def _finalize_offering(ic, user):
     """Writes one course's grades to FinalResult and locks it. Returns the grades written."""
     questions = list(ic.obe_questions.all())

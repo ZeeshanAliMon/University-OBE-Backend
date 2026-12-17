@@ -385,6 +385,38 @@ class AuditRegressionTests(TestCase):
         r = admin.post('/api/admin/return-course/', {'courseId': 'ic-a', 'note': 'x'}, format='json')
         self.assertEqual(r.status_code, 400)
 
+    def test_admin_previews_results_as_finalizing_will_write_them(self):
+        from core.models import FinalResult
+        self._mark_absent('R2', 'withdrawn')
+        self._mark_absent('R3', 'absent')
+        self.assertEqual(self._submit().status_code, 200)
+        admin = self.client_for(self.da)
+        r = admin.get('/api/admin/course-results/', {'courseId': 'ic-a'})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['categories'], [{'name': 'Quiz', 'percentage': 100.0}])
+        rows = {s['regNo']: s for s in r.data['students']}
+        self.assertEqual((rows['R1']['total'], rows['R1']['categories']), (80.0, {'Quiz': 80.0}))
+        self.assertEqual(rows['R2']['grade'], 'W')
+        self.assertEqual(r.data['summary']['graded'], 2)
+        clo = r.data['clos'][0]
+        self.assertEqual((clo['code'], clo['mappedGA'], clo['studentsAttained'], clo['studentCount']), ('CLO-1', 'CS1', 1, 2))
+        # Read-only: looking changes nothing, and finalizing writes the grades shown.
+        self.ic.refresh_from_db()
+        self.assertEqual(self.ic.status, 'active')
+        self.assertEqual(admin.post('/api/admin/finalize-course/', {'courseId': 'ic-a'}, format='json').status_code, 200)
+        written = {f.student_reg_no: f.grade_letter for f in FinalResult.objects.all()}
+        self.assertEqual(written, {s: rows[s]['grade'] for s in rows})
+        self.assertEqual(admin.get('/api/admin/course-results/', {'courseId': 'ic-a'}).data['status'], 'closed')
+
+    def test_course_results_only_for_own_department(self):
+        from core.models import DeptAdminProfile
+        other = Department.objects.create(dept_id='EE', name='Electrical')
+        u = User.objects.create(username='ee@x.com', email='ee@x.com', role='dept_admin')
+        DeptAdminProfile.objects.create(user=u, employee_id='DA2', department=other)
+        self.assertEqual(self.client_for(u).get('/api/admin/course-results/', {'courseId': 'ic-a'}).status_code, 404)
+        self.assertEqual(self.client_for(self.ua).get('/api/admin/course-results/', {'courseId': 'ic-a'}).status_code, 403)
+        self.assertEqual(self.client_for(self.qa).get('/api/admin/course-results/', {'courseId': 'ic-a'}).status_code, 200)
+
     def test_withdrawn_student_gets_w_and_leaves_gpa_and_reports(self):
         from core.models import FinalResult, Student
         self._mark_absent('R2', 'withdrawn')
