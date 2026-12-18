@@ -2780,7 +2780,8 @@ class BatchGAAttainmentView(APIView):
             overall = ga_overall.get(ga.ga_id, [])
             assessed_count = len(overall)
             passed_count   = sum(1 for o in overall if o['attained'])
-            avg_attainment = round(sum(o['percent'] for o in overall) / assessed_count, 2) if assessed_count > 0 else 0.0
+            # Share of the assessed students who attain the GA.
+            avg_attainment = _share_attained(o['attained'] for o in overall)
             attributes.append({
                 'id':                ga.ga_id,
                 'title':             ga.name,
@@ -3517,19 +3518,37 @@ def _ga_question_items(ic):
     return ga_items, ga_objs, ga_clos, len(graded), unmapped
 
 
-def _ga_questions_passed(course_student, items, threshold):
-    """How many of `items` the student passed (score >= threshold% of the question)."""
+def _ga_question_scores(course_student, items, threshold):
+    """
+    The student's mark on each of `items` and whether it passed (score >=
+    threshold% of the question), in item order. The breakdown behind
+    _ga_questions_passed.
+    """
     unit_marks = {m.unit_item_id: m.score for m in course_student.marks.all()}
     q_marks = {om.question_id: om.score for om in course_student.obe_marks.all()}
-    passed = 0
+    out = []
     for ui, q, n in items:
         val = q_marks.get(q.id)
         if (val is None or float(val) <= 0) and n == 1:
             val = unit_marks.get(ui.id, val)   # single-question unit: unit mark, as the sheet does
         val = float(val or 0)
-        if (q.max_marks or 0) > 0 and (val / q.max_marks) * 100 >= threshold:
-            passed += 1
-    return passed
+        max_marks = float(q.max_marks or 0)
+        pct = (val / max_marks) * 100 if max_marks > 0 else 0.0
+        out.append({
+            'assessment': f'{ui.category.name} {ui.unit_no}',
+            'question': q.question_name,
+            'clo': str((q.mapped_clos or [''])[0]).strip().upper(),
+            'obtained': round(val, 2),
+            'maxMarks': round(max_marks, 2),
+            'percent': round(pct, 1),
+            'passed': max_marks > 0 and pct >= threshold,
+        })
+    return out
+
+
+def _ga_questions_passed(course_student, items, threshold):
+    """How many of `items` the student passed (score >= threshold% of the question)."""
+    return sum(1 for s in _ga_question_scores(course_student, items, threshold) if s['passed'])
 
 
 # Everything _ga_question_items / _ga_questions_passed read, for an
@@ -3630,35 +3649,43 @@ def _direct_ga_courses(best, titles, codes=None):
     return out
 
 
+def _share_attained(flags):
+    """Percent of items that attain, e.g. courses that attain a GA. 0.0 when empty."""
+    flags = list(flags)
+    return round(sum(1 for f in flags if f) / len(flags) * 100, 1) if flags else 0.0
+
+
 def _direct_ga_summary(courses):
     """
-    The direct GA result: the average of its course scores, for the 80/20 rule.
-    The KPI is the framework's: at least 50% of the mapped courses attain the GA.
+    The direct GA result: the percentage of its mapped courses that attain it,
+    for the 80/20 rule. The KPI is met at 50% or above.
     """
     attained = sum(1 for c in courses if c['attained'])
-    average = round(sum(c['score'] for c in courses) / len(courses), 2) if courses else 0.0
+    score = _share_attained(c['attained'] for c in courses)
     return {
-        'averageAttainment':        average,
+        'averageAttainment':        score,
+        'averageCourseScore':       round(sum(c['score'] for c in courses) / len(courses), 2) if courses else 0.0,
         'contributingCoursesCount': len(courses),
         'coursesAttained':          attained,
-        'kpiMet':                   bool(courses) and attained / len(courses) * 100 >= ATTAINMENT_THRESHOLD,
+        'kpiMet':                   bool(courses) and score >= ATTAINMENT_THRESHOLD,
     }
 
 
 def _student_overall_ga(course_percents):
     """
-    A student's overall GA from {course code: percent}. The framework's rule: the
-    GA must be attained in at least 50% of its mapped courses, with an average
-    score of at least 50%.
+    A student's overall GA from {course code: percent}. The score is the
+    percentage of mapped courses in which the student attains the GA; the GA is
+    attained at 50% or above.
     """
     values = list(course_percents.values())
     attained = sum(1 for p in values if p >= ATTAINMENT_THRESHOLD)
-    average = round(sum(values) / len(values), 1) if values else 0.0
+    percent = _share_attained(p >= ATTAINMENT_THRESHOLD for p in values)
     return {
-        'percent':         average,
+        'percent':         percent,
+        'averagePercent':  round(sum(values) / len(values), 1) if values else 0.0,
         'courseCount':     len(values),
         'coursesAttained': attained,
-        'attained':        bool(values) and attained / len(values) * 100 >= ATTAINMENT_THRESHOLD and average >= ATTAINMENT_THRESHOLD,
+        'attained':        bool(values) and percent >= ATTAINMENT_THRESHOLD,
     }
 
 
@@ -3851,9 +3878,11 @@ class StudentGAQuestionAttainmentView(APIView):
             ga_items, ga_objs, _clos, graded_count, unmapped = _ga_question_items(ic)
             per_ga = {}
             for g, items in ga_items.items():
-                passed = _ga_questions_passed(cs, items, threshold)
+                questions = _ga_question_scores(cs, items, threshold)
+                passed = sum(1 for q in questions if q['passed'])
                 pct = round(passed / len(items) * 100, 1)
-                per_ga[g] = {'passed': passed, 'total': len(items), 'percent': pct, 'attained': pct >= threshold}
+                per_ga[g] = {'passed': passed, 'total': len(items), 'percent': pct, 'attained': pct >= threshold,
+                             'questions': questions}
                 if cs.pk not in counted:
                     continue
                 t = totals.setdefault(g, {'passed': 0, 'total': 0, 'courses': {}, 'title': ga_objs[g].name})

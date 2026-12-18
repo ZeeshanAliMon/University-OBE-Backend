@@ -472,8 +472,10 @@ class AuditRegressionTests(TestCase):
         r = self.client_for(self.qa).get('/api/reports/program-ga-attainment/?programId=cs')
         self.assertEqual(r.status_code, 200, r.content)
         ga = [a for a in r.data['attributes'] if a['id'] == 'CS1'][0]
-        # R1 passed (100%), R2 failed (0%); R3 has no marks and is left out -> 50%, not 33.3%
-        self.assertEqual(ga['averageAttainment'], 50.0)
+        # R1 passed (100%), R2 failed (0%); R3 has no marks and is left out -> course score 50%,
+        # not 33.3%, so the one course attains and the GA score is 100%.
+        self.assertEqual(ga['contributingCourses'][0]['score'], 50.0)
+        self.assertEqual(ga['averageAttainment'], 100.0)
         self.assertEqual(ga['contributingCourses'][0]['code'], 'CS12')
 
     def test_student_courses_include_ga_by_questions(self):
@@ -686,6 +688,15 @@ class AuditRegressionTests(TestCase):
         self.assertEqual([x['courseCode'] for x in data['courses']], ['CS12'])
         self.assertEqual(data['courses'][0]['grade'], 'A')
         self.assertTrue(data['gas'][0]['attained'])
+
+        # Each course carries the question marks behind its GA status, consistent with the counts.
+        for course_ga in data['courses'][0]['gas'].values():
+            qs = course_ga['questions']
+            self.assertEqual(len(qs), course_ga['total'])
+            self.assertEqual(sum(1 for q in qs if q['passed']), course_ga['passed'])
+            for q in qs:
+                self.assertEqual(set(q), {'assessment', 'question', 'clo', 'obtained', 'maxMarks', 'percent', 'passed'})
+                self.assertLessEqual(q['obtained'], q['maxMarks'])
 
         # The grade is the permanent one, even if the live calculation would differ.
         FinalResult.objects.filter(student_reg_no='22101-SP23', course_code='CS12').update(grade_letter='B+')

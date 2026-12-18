@@ -51,13 +51,14 @@ class AttainmentBase(TestCase):
 
 class DirectAssessmentTests(AttainmentBase):
     def test_course_score_counts_students_and_kpi_counts_courses(self):
-        # 1 of 2 students attains = 50%; 0 of 2 = 0%. So 1 of 2 courses attains: KPI met, average 25.
+        # 1 of 2 students attains = 50%; 0 of 2 = 0%. So 1 of 2 courses attains: GA score 50, KPI met.
         self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 40})
         self.offering('C2', 'Fall-2024', {'SP23-BSCS-001': 40, 'SP23-BSCS-002': 40})
         r = self.client_for(self.qa).get('/api/reports/program-ga-attainment/?programId=BSCS')
         ga = next(a for a in r.data['attributes'] if a['id'] == 'GA-BSCS-1')
         self.assertEqual([c['score'] for c in ga['contributingCourses']], [50.0, 0.0])
-        self.assertEqual((ga['averageAttainment'], ga['coursesAttained'], ga['contributingCoursesCount']), (25.0, 1, 2))
+        self.assertEqual((ga['averageAttainment'], ga['coursesAttained'], ga['contributingCoursesCount']), (50.0, 1, 2))
+        self.assertEqual(ga['averageCourseScore'], 25.0)
         self.assertTrue(ga['kpiMet'])
         self.assertEqual(ga['attainmentStatus'], 'Passed')
 
@@ -108,20 +109,47 @@ class DirectAssessmentTests(AttainmentBase):
         clos = {x['code']: x for x in self.client_for(self.qa).get('/api/reports/course-attainment/?courseCode=C1&programId=BSCS').data['clos']}
         self.assertEqual((clos['CLO-1']['averageMarks'], clos['CLO-2']['averageMarks']), (80.0, 40.0))
 
-    def test_student_needs_half_the_courses_and_a_50_average(self):
+    def test_student_needs_half_the_courses(self):
         reg = 'SP23-BSCS-001'
         self.offering('C1', 'Fall-2024', {reg: 100})
         self.offering('C2', 'Fall-2024', {reg: 0})
-        self.offering('C3', 'Fall-2024', {reg: 0})   # 1 of 3 courses, average 33: not attained
+        self.offering('C3', 'Fall-2024', {reg: 0})   # 1 of 3 courses = 33.3: not attained
         c = self.client_for(self.qa)
         ga = c.get(f'/api/reports/student-ga-questions/?regNo={reg}').data['gas'][0]
         self.assertEqual((ga['coursesAttained'], ga['courseCount'], ga['attained']), (1, 3, False))
         batch = c.get('/api/reports/batch-ga-attainment/?batch=sp23&departmentId=computing&programId=BSCS').data
         self.assertFalse(batch['students'][0]['gaAttained']['GA-BSCS-1'])
         self.assertEqual(next(a for a in batch['attributes'] if a['id'] == 'GA-BSCS-1')['passedCount'], 0)
-        self.offering('C4', 'Fall-2024', {reg: 100})   # 2 of 4 courses, average 50: attained
+        self.offering('C4', 'Fall-2024', {reg: 100})   # 2 of 4 courses = 50: attained
         ga = c.get(f'/api/reports/student-ga-questions/?regNo={reg}').data['gas'][0]
         self.assertEqual((ga['percent'], ga['attained']), (50.0, True))
+
+    def test_student_ga_score_is_share_of_courses_attained(self):
+        from .views import _student_overall_ga
+        r = _student_overall_ga({'C1': 60, 'C2': 80, 'C3': 100})
+        self.assertEqual((r['percent'], r['averagePercent'], r['attained']), (100.0, 80.0, True))
+        r = _student_overall_ga({'C1': 100, 'C2': 40})
+        self.assertEqual((r['percent'], r['attained']), (50.0, True))
+
+    def test_program_ga_score_is_share_of_courses_attained(self):
+        # Students 001 and 002 both attain in C1-C3 and fail C4: 3 of 4 courses attain.
+        for code in ('C1', 'C2', 'C3'):
+            self.offering(code, 'Fall-2024', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 90})
+        self.offering('C4', 'Fall-2024', {'SP23-BSCS-001': 10, 'SP23-BSCS-002': 10})
+        r = self.client_for(self.qa).get('/api/reports/program-ga-attainment/?programId=BSCS')
+        ga = next(a for a in r.data['attributes'] if a['id'] == 'GA-BSCS-1')
+        self.assertEqual((ga['averageAttainment'], ga['coursesAttained']), (75.0, 3))
+
+    def test_batch_ga_score_is_share_of_students_attained(self):
+        # 5 students; 2 attain GA1 in the one course: 40%, Failed.
+        for n in range(3, 6):
+            reg = f'SP23-BSCS-00{n}'
+            AdmissionStudent.objects.create(reg_no=reg, name=reg, email=f'{reg}@x.com', department=self.dept, program=self.program)
+        self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 90, 'SP23-BSCS-003': 10,
+                                          'SP23-BSCS-004': 10, 'SP23-BSCS-005': 10})
+        batch = self.client_for(self.qa).get('/api/reports/batch-ga-attainment/?batch=sp23&departmentId=computing&programId=BSCS').data
+        ga = next(a for a in batch['attributes'] if a['id'] == 'GA-BSCS-1')
+        self.assertEqual((ga['averageAttainment'], ga['passedCount'], ga['attainmentStatus']), (40.0, 2, 'Failed'))
 
     def test_co_summary_counts_students_who_attain(self):
         self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 100, 'SP23-BSCS-002': 10})   # class average 55, 1 of 2 attain
@@ -145,8 +173,10 @@ class CohortAndSurveyTests(AttainmentBase):
         self.assertEqual(r.status_code, 200, r.data)
 
     def graduate(self):
+        # GA1 direct = 50: C8 attains (1 of 2 students), C7 does not (0 of 2), so 1 of 2 courses.
         SemesterPlan.objects.create(program=self.program, semester='8th', course_codes=['C8'])
         self.offering('C8', 'Spring-2026', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 40})
+        self.offering('C7', 'Fall-2025', {'SP23-BSCS-001': 40, 'SP23-BSCS-002': 40})
 
     def test_batch_graduates_when_its_8th_semester_is_finalized(self):
         SemesterPlan.objects.create(program=self.program, semester='8th', course_codes=['C8', 'C9'])
@@ -158,7 +188,7 @@ class CohortAndSurveyTests(AttainmentBase):
         self.assertEqual(c.get('/api/reports/cohort-ga/?programId=BSCS').data['graduatedBatches'], ['SP23'])
 
     def test_cohort_is_80_direct_20_indirect_for_graduated_batches_only(self):
-        self.graduate()    # direct: 1 of 2 graduates attains = 50
+        self.graduate()    # direct: 1 of 2 courses attains = 50
         AdmissionStudent.objects.create(reg_no='FA24-BSCS-001', name='N', email='n@x.com', department=self.dept, program=self.program)
         self.offering('C1', 'Fall-2025', {'FA24-BSCS-001': 0})   # not graduated: left out
         self.map_questions('internship', {'1': 'GA-BSCS-1'})
@@ -172,7 +202,7 @@ class CohortAndSurveyTests(AttainmentBase):
         data = self.client_for(self.qa).get('/api/reports/cohort-ga/?programId=BSCS').data
         ga = data['attributes'][0]
         self.assertEqual(data['graduatedBatches'], ['SP23'])
-        self.assertEqual((ga['direct'], ga['mappedCourses']), (50.0, 1))
+        self.assertEqual((ga['direct'], ga['mappedCourses']), (50.0, 2))
         self.assertEqual((ga['internship'], ga['exit'], ga['indirect']), (50.0, 100.0, 75.0))
         self.assertEqual(ga['combined'], 55.0)   # 50 x 0.8 + 75 x 0.2
         self.assertTrue(ga['attained'])
