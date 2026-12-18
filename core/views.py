@@ -3896,6 +3896,8 @@ class StudentGAQuestionAttainmentView(APIView):
                 'creditHours': ic.credit_hours,
                 'grade': official_grades.get(ic.id) or _get_grade(_sheet_course_total(cs)['total'], ic)[0],
                 'questionCount': graded_count, 'unmappedQuestionCount': unmapped,
+                # False for a repeated course's other attempts: only the best counts in the GA score.
+                'counted': cs.pk in counted,
                 'gas': per_ga,
             })
 
