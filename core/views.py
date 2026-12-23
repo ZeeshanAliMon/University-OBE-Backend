@@ -2544,13 +2544,20 @@ class ProgramGAAttainmentView(APIView):
         # A course's score is the percentage of its students who attain the GA
         # (by questions passed); the GA's result is the average of its course
         # scores; the KPI is the share of mapped courses that attain it.
-        best, titles = _course_ga_best(_program_offerings(program))
+        # ?semester=3rd limits the report to that curriculum semester's courses.
+        semester = request.query_params.get('semester', '').strip()
+        offerings = _program_offerings(program)
+        if semester:
+            offerings = _offerings_in_semester(offerings, program, semester)
+        best, titles = _course_ga_best(offerings)
         ga_courses = _direct_ga_courses(best, titles)
         program_reg_nos = {reg for per_ga in best.values() for per_student in per_ga.values() for reg in per_student}
 
         attributes = []
         for ga in gas:
             contributing = ga_courses.get(ga.ga_id, [])
+            if semester and not contributing:
+                continue   # no course of this semester assesses the GA
             summary = _direct_ga_summary(contributing)
             attributes.append({
                 'id':                  ga.ga_id,
@@ -2567,6 +2574,7 @@ class ProgramGAAttainmentView(APIView):
             'programCode':        program.code.upper(),
             'departmentName':     program.department.name,
             'studentCount':       len(program_reg_nos),
+            'semester':           semester or None,
             'attainmentThreshold': ATTAINMENT_THRESHOLD,
             'attributes':         attributes,
         })
@@ -3918,6 +3926,10 @@ class StudentGAQuestionAttainmentView(APIView):
             'departmentName': (adm.department.name if adm and adm.department_id
                                else (enrolments[0].course.department.name if enrolments else '')),
             'batch': adm.batch if adm else '',
+            # The student's batch has graduated (all its 8th semester courses
+            # finalized): the transcript is complete; otherwise it is incomplete.
+            'graduated': bool(adm and adm.program_id
+                              and batch_code(adm.reg_no) in _graduated_batches(adm.program)),
             'questionPassThreshold': threshold,
             'gaAttainmentThreshold': threshold,
             'gas': gas_out,
