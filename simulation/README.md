@@ -18,23 +18,27 @@ cp db.sqlite3 db.sqlite3.backup-$(date +%Y%m%d-%H%M)   # 1. back up (check the s
 rm db.sqlite3                                            # 2. delete
 python manage.py migrate                                 # 3. fresh empty schema
 python simulation/build_simulation.py                    # 4. build (about 3 minutes)
-python simulation/verify_simulation.py                   # 5. verify, writes realism_report.txt
-python manage.py runserver 8000                          # 6. in another terminal, then:
-python simulation/make_surveys.py --upload               # 7. survey files, uploaded through the app as QA
+python simulation/map_surveys.py                         # 5. map the survey questions to GAs and POs
+python simulation/make_surveys.py --upload --direct      # 6. survey files, uploaded through the app's upload view as QA
+python simulation/verify_simulation.py                   # 7. verify, writes realism_report.txt
 ```
 
 `make_surveys.py` writes Microsoft Forms style Excel exports to `simulation/surveys/`
 (Internship Feedback, summer 2026, SP23 and FA23 batches; Graduating Exit Survey,
-December 2026, SP23) and uploads them through `/api/surveys/uploads/`, the same
-request as Surveys > Upload Responses. The build itself adds no survey data. After
-uploading, set the two uploads' `uploaded_at` to 2026-09-21 and 2026-12-12 and delete
-login tokens created after 2026-12-13, or check 15 flags them.
+December 2026, SP23; Alumni Survey and Employer Survey 2026) and uploads them through
+the same view as Surveys > Upload Responses (`--direct` calls it in-process; without
+it the backend must be running on :8000). The build itself adds no survey data.
+Map before making the surveys: the ratings follow the saved mapping (questions mapped
+to a programme's weak GAs rate lower) and each upload keeps the mapping it was made
+under. After uploading, set the uploads' `uploaded_at` to 2026-09-21 (internship),
+2026-11-24 (alumni), 2026-12-03 (employer) and 2026-12-12 (exit), and delete login
+tokens created after 2026-12-13, or check 15 flags them.
 
 * The generator **refuses to run** if the database already has any user.
 * It uses the Django ORM only (no SQL), so pointing `DATABASES` at PostgreSQL is enough to fill PostgreSQL.
 * Other options: `--terms N` (stop after N terms), `--db PATH` (another SQLite file), `--dry` (in-memory run for calibration).
 * `python simulation/check_content.py` checks the course outlines and question banks without touching the database.
-* **Do not commit `db.sqlite3`.** It is about 68 MB now and grows with any extension; GitHub rejects files over 100 MB.
+* `db.sqlite3` is committed so the team shares one database. It is about 68 MB and grows with any extension; GitHub rejects files over 100 MB.
 
 ### Files
 
@@ -73,11 +77,11 @@ Every password is **`zeeshan123`**; nobody is forced to change it.
 | Department / Program | 1 / 3 | CourseAssignment | 844 |
 | GraduateAttribute | 30 | CLO | 3,080 |
 | ProgramObjective / POGAMapping | 15 / 36 | OBEQuestion | 27,280 |
-| Course (catalog) | 174 | CourseStudent | 15,668 |
-| MarksCategory / UnitItem | 1,605 / 1,762 | OBEStudentMark | 504,232 |
-| SemesterPlan | 24 | StudentMark | 164,355 |
-| AdmissionStudent / Student | 478 / 478 | FinalResult | 12,590 |
-| InstructorProfile | 43 | GradeScale, survey tables | 0 |
+| Course (catalog) | 174 | CourseStudent | 15,791 |
+| MarksCategory / UnitItem | 1,605 / 1,762 | OBEStudentMark | 508,678 |
+| SemesterPlan | 24 | StudentMark | 165,739 |
+| AdmissionStudent / Student | 478 / 478 | FinalResult | 12,673 |
+| InstructorProfile | 43 | SurveyResponse (4 uploads) / SurveyMapping | 254 / 132 |
 
 Teachers: 14 Lecturers, 11 Assistant Professors, 7 Associate Professors, 4 Professors, 7 Lab Engineers.
 
@@ -339,7 +343,7 @@ spread over the teaching weeks (e.g. assignments at 28/58/86% of the term).
 
 * **Prerequisites** are per course code (shared outline), the union of what the spec lists for any program.
 * **Offering ids** use a lower-case term (`course-assigned-CMC111-INS-COMP-001-bscs-spring-2023`), exactly as the admin's "assign teacher" action creates them; the teacher dashboard finds them without making duplicates.
-* **Academic probation**: a student whose CGPA (latest graded attempt of each course, W excluded) is below 2.00 at the start of a term is on probation for it: at most 15 credit hours, with up to 3 retakes taken first. 31 active students are on probation after FA26.
+* **Academic probation**: a student whose CGPA (latest graded attempt of each course, W excluded) is below 2.00 at the start of a term is on probation for it: at most 15 credit hours, with up to 3 retakes taken first. 35 active students are on probation after FA26.
 * **Enrolment each term**: up to 2 retakes (3 on probation; oldest curriculum semester first), then every unattempted course of the student's current and earlier semesters whose prerequisites are passed; if over 21 credit hours (15 on probation), the highest-semester courses are deferred. A deferred or blocked course is taken in a later term with a junior batch. A W counts like an F for retaking. Retakes get a performance boost (students prepare better); a third attempt is allowed if needed (rare).
 * **Electives**: each batch splits roughly 38/62 to 62/38 when it reaches the slot; stronger students lean slightly to CSC479 Machine Learning, SEN472 Cloud Native, etc. (`ELECTIVE_ABILITY_BIAS`).
 * **Dropouts**: 0–3 per program intake (0: 30%, 1: 38%, 2: 22%, 3: 10%; 30 in all, 6.3%), chosen among the weakest students (most F/W, then lowest average) after their 1st (55%), 2nd (35%) or 3rd semester. The FA26 intake has none yet (they are in their first term). A dropout's records stay.
@@ -353,11 +357,30 @@ spread over the teaching weeks (e.g. assignments at 28/58/86% of the term).
 * **CGPA in the realism report** uses the latest attempt of each course (replacement policy) and excludes W. The app's `StudentSummaryView` instead averages every attempt, including failed ones and the unfinished FA26 courses.
 * `last_login` is set to a plausible recent time for every user (before 13 Dec 2026, 10:00).
 
-**Missed and badly taught GAs.** A student sometimes never gets a course's GA (likely
-for weak students, rare for strong ones): its questions drop by 0.45 and the other GAs
-make it up, so totals and grades don't move. In 15% of sections one GA's topics go
-badly for the whole class (drop 0.6). So some courses don't attain a GA (e.g. 36/37)
-even for graduates counted at their best attempt.
+**GAs students don't get.** The effects above work on a score before it is capped at
+full marks, so on their own they left almost every GA attained in every report. On top
+of them, in each section every student has a chance of not getting each GA's topics
+(`_ga_gap` in `build_simulation.py`). A student who misses a GA scores 35–49% of what
+they otherwise would on 85% of its questions (partial credit just under half, so the
+question is not passed) and makes the lost marks up on the course's other questions,
+so course totals and grades hardly move. The chance is:
+
+* **department-wide by GA** (`GAP_BASE`): design (GA3), investigation (GA4) and life-long
+  learning (GA10) hardest; communication and society next; modern tools and teamwork easiest;
+* plus **each programme's known weak GAs** (`PROG_GA_WEAK`): BSCS design, society and
+  life-long learning; BSAI knowledge, investigation and ethics; BSSE problem analysis,
+  society and life-long learning. Each is one GA of a pair the courses assess together
+  (GA8/GA9, GA7/GA10, GA2/GA3), so it shows against the other;
+* plus lasting programme, course and per-section effects;
+* scaled by the student's ability (`exp(-0.9 × ability)`: top students rarely miss one),
+  at 40% in labs, and never for a GA that carries more than 60% of the course's marks
+  (that GA is the course). A student misses GAs worth at most 60% of a course between them.
+
+The result: 80% of course-section × GA pairs attain; each programme leaves 2–3 GAs
+unattained over all terms (life-long learning in all three) with a few borderline at
+50–65%, and 0–4 in each term (*Program GA* report with the Term filter); batch and
+cohort reports follow. The surveys agree: questions mapped to a programme's weak GAs
+(and alumni and employer questions mapped to POs whose GAs are weak) rate lower.
 
 ## 9. FA26 state
 
@@ -368,32 +391,35 @@ list is in section 5 (*FA26 section states*). Returned sections:
 | Section | Teacher | Note |
 |---|---|---|
 | `course-assigned-CMC111-INS-COMP-029-bsse-fall-2026` | teacher29@test.com (Lecturer) | "Assignment 3 marks of FA26-BSSE-012 do not match the marked copy uploaded on the LMS. Please recheck and resubmit." |
-| `course-assigned-GER462-INS-COMP-039-bscs-fall-2026` | teacher39@test.com (Lecturer) | "Mid term Q4 marks of FA23-BSCS-010 look wrong. The total on the answer script does not match the mark sheet. Please recheck against the answer script and resubmit." |
+| `course-assigned-GER462-INS-COMP-039-bscs-fall-2026` | teacher39@test.com (Lecturer) | "Mid term Q4 marks of FA23-BSCS-008 look wrong. The total on the answer script does not match the mark sheet. Please recheck against the answer script and resubmit." |
 
 ## 10. Test guide
 
+Every example below was checked against the current `db.sqlite3`.
+
 | What to look at | Account | Notes |
 |---|---|---|
-| Top student | `student29@test.com` — SP23-BSAI-012 Aqib Hashmi | CGPA 3.92 |
-| Average student | `student27@test.com` — SP23-BSAI-010 Nauman Tareen | CGPA 2.88 (batch median) |
-| Struggling student | `student54@test.com` — SP23-BSSE-017 Zohaib Mehmood | CGPA 1.84 (lowest of the SP23 batch; on probation) |
-| Failed and retook with juniors | `student186@test.com` — FA24-BSCS-014 Tehreem Butt | CMC222: F (38.33) in Fall-2025, A (88.30) in Spring-2026 with the FA25 batch |
-| Long backlog | FA25-BSAI-005 | 9 courses still failed after FA26: the worst case |
-| Blocked by a prerequisite, and a withdrawal | `student76@test.com` — FA23-BSAI-001 | Withdrew from CMC112L in Spring-2024 (W), retook it in Fall-2024 (B+); CMC251L, planned for Fall-2024, slipped to Spring-2025 |
-| Absent from a final | `student77@test.com` — FA23-BSAI-002 | Absent in CMC112 Spring-2024 → F; retaken in Fall-2024 (C+) |
-| Dropout | `student67@test.com` — FA23-BSCS-012 Muneeb Saeed | Left after Fall-2023 (an F and a W); no enrolment after that term |
-| SP23 graduate | `student1@test.com` — SP23-BSCS-001 | Whole history plus finalized 8th semester |
-| FA26 first-semester student | `student438@test.com` — FA26-BSAI-001 | First term only, nothing finalized yet |
-| Lecturer | `teacher7@test.com` — Shayan Saeed | Five active FA26 maths sections, nothing submitted yet |
-| Lab engineer | `teacher5@test.com` — Danish Mirza | Six FA26 lab sections, all submitted; past courses back to SP23 |
-| Teacher with a returned section | `teacher29@test.com`, `teacher39@test.com` | The returned section is back on their dashboard with the note |
-| Department admin | `computing@test.com` | Finalize/return FA26 submissions; course assignments list with rosters |
-| QA | `qa@test.com` | GA, PO, CLO CQI, cohort and gap reports for each program |
+| Top student | `student43@test.com`: SP23-BSSE-006 Esha Baloch | CGPA 3.82, graduated |
+| Median student of SP23 | `student31@test.com`: SP23-BSAI-014 Hammad Soomro | CGPA 2.67 |
+| Struggling student | `student82@test.com`: FA23-BSAI-007 Anas Butt | CGPA 1.37; failed CMC111, CMC121, CMC121L, GER122 and GER131 twice |
+| Failed and retook with juniors | `student25@test.com`: SP23-BSAI-008 Rabia Latif | GER132: F (40.12) in Spring-2024, B+ (84.79) in Fall-2024 with the SP24 batch |
+| Several retakes | `student77@test.com`: FA23-BSAI-002 | Absent in CMC112 Spring-2024 (F), retaken Fall-2024 (C+); MTE213 failed in Spring-2025 and Spring-2026 |
+| Withdrawal | `student76@test.com`: FA23-BSAI-001 | Withdrew from CMC112L in Spring-2024 (W), retook it in Fall-2024 (B+) |
+| Long backlog | `student189@test.com`: FA24-BSCS-017 Aleena Durrani | 9 courses still failed |
+| Dropout | `student67@test.com`: FA23-BSCS-012 Muneeb Saeed | Left after Fall-2023 (two Fs and a W); no enrolment after that term |
+| GA weaknesses | `qa@test.com` | *Program GA*: BSCS misses GA3, GA8, GA10; BSAI GA4, GA9, GA10; BSSE GA8, GA10 (GA2 at 62%). With the Term filter each term shows 0–4 |
+| SP23 graduate | `student1@test.com`: SP23-BSCS-001 | Whole history plus finalized 8th semester |
+| FA26 first-semester student | `student438@test.com`: FA26-BSAI-001 | First term only, nothing finalized yet |
+| Lecturer | `teacher7@test.com`: Shayan Saeed | Five active FA26 sections, nothing submitted yet |
+| Lab engineer | `teacher5@test.com`: Danish Mirza | Six FA26 lab sections, all submitted; past courses back to SP23 |
+| Teacher with a returned section | `teacher29@test.com` (CMC111 BSSE), `teacher39@test.com` (GER462 BSCS) | The returned section is back on their dashboard with the note |
+| Department admin | `computing@test.com` | Finalize or return FA26 submissions; assignments with rosters |
+| QA | `qa@test.com` | GA, PO, CLO CQI and cohort reports for each programme |
 
 ## 11. Verification and app bugs
 
 `verify_simulation.py` passes all 19 checks. The app bugs this data exposed were
-fixed in `core/views.py` (the app's 64 tests still pass):
+fixed in `core/views.py` (the app's tests still pass):
 
 1. **Student views crashed for students with more than ~1,000 question marks** (anyone past about the 4th semester): SQLite's *"Expression tree is too large"* from the `'obe_marks__question'` prefetch in `StudentCoursesView`, `StudentGAAttainmentView` and `StudentSummaryView`. They now use `_own_marks_with_question()` / `_own_marks_with_unit()`, the same workaround as `_marks_with_question()`.
 2. **The admin's course-assignment list showed every course as active with no students**: it matched offering ids case-sensitively while the teacher dashboard and the admin's own `post()` build the term in different case. The list, `post()` and `delete()` now match without case.
@@ -404,25 +430,28 @@ fixed in `core/views.py` (the app's 64 tests still pass):
 
 | Measure | Target | Result |
 |---|---|---|
-| Theory grades A / B+ / B / C+ / C / F | 8–14 / 12–18 / 18–24 / 18–24 / 14–20 / 6–12 | 10.4 / 15.6 / 20.4 / 21.9 / 19.0 / 11.9 |
-| Hard courses F | 12–20 | 16.2 |
-| Easy courses F | 0–4 | 2.2 |
-| Labs F | 1–5 | 2.7 |
-| Withdrawn / absent | 0.5–1% / 0.2–0.4% | 0.77% / 0.33% |
+| Theory grades A / B+ / B / C+ / C / F | 8–14 / 12–18 / 18–24 / 18–24 / 14–20 / 6–12 | 7.1 / 12.9 / 18.8 / 24.3 / 23.7 / 12.5 |
+| Hard courses F | 12–20 | 16.3 |
+| Easy courses F | 0–4 | 4.0 |
+| Labs F | 1–5 | 3.4 |
+| Withdrawn / absent | 0.5–1% / 0.2–0.4% | 0.72% / 0.34% |
 | Dropouts | 4–8% per intake | 0–3 per program intake, 30 total (6.3%) |
-| Section averages | 63–75% | median 73.5–76.1%, p10 68–72, p90 ≈ 80–86 |
-| CLO-offering pairs below 60% / below 50% | 8–12% / a handful | 6.9% / 3.3% |
-| CLO pairs in 65–90% | mostly | 39.8% (50.1% above 90%) |
-| GA attainment | varied, not perfect | program 72–98%: life-long learning 72–74, problem analysis and design 85–91, teamwork, communication, society and ethics 95–98 |
+| Section averages | 63–75% | median 71.9–74.7%, p10 66.9–70.1, p90 78.2–81.7 |
+| CLO-offering pairs below 60% / below 50% | 20–30% / — | 26.3% / 15.5% |
+| CLO pairs in 65–90% / above 90% | — | 36.7% / 29.6% |
+| Course-section × GA pairs attained | most, not all | 80%: life-long learning 26%, society and ethics about 62%, design 66%, modern tools and teamwork 99–100% |
+| Program GA, all terms | 2–3 unattained per program | BSCS GA3, GA8, GA10; BSAI GA4, GA9, GA10; BSSE GA8, GA10 (GA2 at 62%) |
+| Program GA per term (Term filter) | 1–4 unattained in most terms | 0–4 (BSCS 2–3, BSAI 1–4, BSSE 0–3) |
 | Teachers | ~8 in SP23, 35–45 by FA26 | 8 → 43 |
-| SP23 CGPA | top 3.6–3.95, median 2.7–3.1 | top 3.92, median 2.86 |
-| Outstanding failed courses | — | 219 active students none, 71 one, 41 two; at most 9 (1 student) |
-| Repeaters per section | 0–4, more in early hard courses | 2–21 sections per term from SP24 on have more than 4 |
+| SP23 CGPA | top 3.6–3.95, median 2.7–3.1 | top 3.82, median 2.67 |
+| Outstanding failed courses | — | of 386 active students with results: 201 none, 84 one, 45 two; at most 9 (1 student) |
+| Repeaters per section | 0–4, more in early hard courses | 1–20 sections per term from FA23 on have more than 4 |
 
-Outside a band, listed as measured rather than forced: section-average p90 about
-80–86%, and half of CLO-offerings with more than 90% of students attaining. GA
-attainment uses the app's rule (best attempt; a student attains a GA in a course by
-passing at least half its questions), so retakes erase failed attempts and GAs assessed
-mostly by rubrics (teamwork, communication, ethics) sit in the high 90s; technical GAs
-are lower. The at-risk report (2+ CLOs below 50% in a term) flags most students below
-about 75%, and about 18% of students averaging 80%+.
+Outside a band, listed as measured rather than forced: theory A slightly under and C
+over their bands, and the SP23 median CGPA just under 2.7. Students who miss a GA lose
+marks the rest of the course cannot always make up (a strong student near full marks
+has little room left), which pulls a few grades from B and A down to C. GA attainment
+uses the app's rule (best attempt; a student attains a GA in a course by passing at
+least half its questions; a course by half its students; a programme by half its
+courses), so a GA only shows as unattained where most of a class misses it: see
+*GAs students don't get* in section 8.

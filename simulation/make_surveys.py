@@ -13,7 +13,10 @@ makes, so they show under Uploaded Responses.
                                                  # upload some, in this process, no server needed
 
 Ratings follow each student's results (better students rate and are rated higher),
-and investigation and life-long learning rate lowest, as in real returns.
+and investigation and life-long learning rate lowest, as in real returns. Questions
+mapped to a GA the programme is weak in (see build_simulation.PROG_GA_WEAK) rate
+lower too, as do alumni and employer questions mapped to a PO whose GAs are weak,
+so run simulation/map_surveys.py first: the ratings follow the saved mapping.
 """
 import argparse
 import datetime as dt
@@ -54,6 +57,43 @@ EXIT_COMMENTS = [''] * 8 + ['-', 'no', 'None', 'Overall good experience.', 'More
 # How each question rates relative to the others (question number: shift on the 1-5 scale).
 INTERNSHIP_ADJ = {1: 0.05, 2: -0.1, 3: -0.05, 4: -0.35, 5: 0.15, 6: 0.3, 7: 0.0, 8: -0.15, 9: 0.2, 10: -0.3}
 EXIT_ADJ = {1: 0.2, 2: 0.0, 3: -0.05, 4: -0.3, 5: -0.15, 6: 0.25, 7: 0.05, 8: 0.0, 9: 0.15, 10: -0.25}
+# How each GA rates, on the 1-5 scale: department-wide and the programme's weak GAs,
+# the same GAs the marks are weak in (build_simulation.GAP_BASE and PROG_GA_WEAK).
+GA_SURVEY_ADJ = {1: 0.0, 2: 0.0, 3: -0.25, 4: -0.2, 5: 0.1, 6: 0.15, 7: 0.0, 8: -0.1, 9: 0.05, 10: -0.35}
+PROG_SURVEY_WEAK = {'BSCS': {3: -0.6, 8: -0.6, 10: -0.6}, 'BSAI': {1: -0.6, 4: -0.6, 9: -0.6},
+                    'BSSE': {2: -0.6, 8: -0.6, 10: -0.6}}
+
+
+def ga_adj(prog, ga_id):
+    n = int(str(ga_id).rsplit('-', 1)[-1]) if str(ga_id).rsplit('-', 1)[-1].isdigit() else 0
+    return GA_SURVEY_ADJ.get(n, 0.0) + PROG_SURVEY_WEAK.get(prog, {}).get(n, 0.0)
+
+
+def target_adj():
+    """{(program code, form): {question no: shift}} from the saved question mapping."""
+    from core.models import POGAMapping, Program
+    from core.surveys import SURVEY_FORMS, current_mapping
+    out = {}
+    for program in Program.objects.all():
+        prog = program.code.upper()
+        po_gas = defaultdict(list)
+        for m in POGAMapping.objects.filter(program_objective__program=program).select_related(
+                'program_objective', 'graduate_attribute'):
+            po_gas[m.program_objective.code].append(m.graduate_attribute.ga_id)
+        for form, spec in SURVEY_FORMS.items():
+            shifts = {}
+            for no, target in current_mapping(program, form).items():
+                if not target:
+                    continue
+                if spec['usedFor'] == 'GA':
+                    shifts[no] = ga_adj(prog, target)
+                elif po_gas.get(target):
+                    shifts[no] = sum(ga_adj(prog, g) for g in po_gas[target]) / len(po_gas[target])
+            out[(prog, form)] = shifts
+    return out
+
+
+TARGET_ADJ = {}
 
 
 def students_by_term():
@@ -105,7 +145,8 @@ def internship_rows(rng, info, questions):
                'Designation': rng.choice(['Intern', 'Software Engineering Intern', 'Trainee Developer', 'Intern']),
                'Organization': org, 'Organization Type': kind}
         for no, text in enumerate(questions, 1):
-            rec[text] = rating(rng, z_of(row), INTERNSHIP_ADJ[no] + lean, 0.9)
+            shift = TARGET_ADJ.get((row['program'].code.upper(), 'internship'), {}).get(no, 0.0)
+            rec[text] = rating(rng, z_of(row), INTERNSHIP_ADJ[no] + shift + lean, 0.9)
         rec['Comments'] = rng.choice(INTERNSHIP_COMMENTS)
         rows.append(rec)
     return rows
@@ -122,7 +163,8 @@ def exit_rows(rng, info, questions):
                'Email': row.get('email', 'anonymous'), 'Name': row['name'], 'Program': row['program'].name,
                'Reg No': reg, 'Batch': 'Spring 2023', 'Graduation Year': 2026}
         for no, text in enumerate(questions, 1):
-            rec[text] = rating(rng, 0.5 * z_of(row), EXIT_ADJ[no] + mood - 0.1, 0.9)
+            shift = TARGET_ADJ.get((row['program'].code.upper(), 'exit'), {}).get(no, 0.0)
+            rec[text] = rating(rng, 0.5 * z_of(row), EXIT_ADJ[no] + shift + mood - 0.1, 0.9)
         rec['Suggestions for improvement'] = rng.choice(EXIT_COMMENTS)
         rows.append(rec)
     return rows
@@ -190,7 +232,8 @@ def alumni_rows(rng, questions):
                        'Designation': rng.choice(JOB_TITLES) if status == 'Employed' else '',
                        'Working Since': f'{rng.choice(["Jan", "Mar", "Jun", "Aug", "Oct"])} {grad + rng.choice([0, 0, 1])}' if org else ''}
                 for no, text in enumerate(questions, 1):
-                    rec[text] = rating(rng, 0.6 * z, ALUMNI_ADJ[no] - 0.15, 0.9)
+                    shift = TARGET_ADJ.get((prog, 'alumni'), {}).get(no, 0.0)
+                    rec[text] = rating(rng, 0.6 * z, ALUMNI_ADJ[no] + shift - 0.15, 0.9)
                 rec['Comments'] = rng.choice(ALUMNI_COMMENTS)
                 rows.append(rec)
                 rec['_employed'] = status == 'Employed'
@@ -212,8 +255,10 @@ def employer_rows(rng, questions, alumni):
                'Organization Type': dict(EMPLOYERS).get(a['Organization'], 'Corporate'),
                'Employee Name': a['Name'], 'Program': a['Program'], 'Graduation Year': a['Graduation Year'],
                'Survey Year': 2026, 'Working Since': a['Working Since']}
+        prog = next(code for code, name in PROGRAMS if name == a['Program'])
         for no, text in enumerate(questions, 1):
-            rec[text] = rating(rng, 0.6 * z, EMPLOYER_ADJ[no] - 0.05, 0.85)
+            shift = TARGET_ADJ.get((prog, 'employer'), {}).get(no, 0.0)
+            rec[text] = rating(rng, 0.6 * z, EMPLOYER_ADJ[no] + shift - 0.05, 0.85)
         rec['Comments'] = rng.choice(EMPLOYER_COMMENTS)
         rows.append(rec)
     return rows
@@ -311,6 +356,7 @@ def main():
     emails = dict(Student.objects.values_list('reg_no', 'user__email'))
     for reg, row in info.items():
         row['email'] = emails.get(reg, 'anonymous')
+    TARGET_ADJ.update(target_adj())
     os.makedirs(OUT, exist_ok=True)
     rng = random.Random(SEED)
     files = []

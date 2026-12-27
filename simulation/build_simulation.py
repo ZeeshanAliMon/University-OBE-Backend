@@ -72,11 +72,11 @@ LOW_TAIL = 0.38
 STUDENT_CLO_SD = 0.06        # unevenness across CLOs of a strong student (0.55 made top students fail CLOs every term)
 WEAK_CLO_SD = 0.35           # ... and of a weak one: weaker students have CLOs they never got
 QUESTION_SD = 0.30           # per-question swing: real papers are lumpy
-MEAN_SHIFT = 0.06
+MEAN_SHIFT = 0.09
 ABIL_SCALE = 1.55
 CLO_OFFERING_SD = 0.17
 AFFINITY_SD = 0.25
-TOP_CAP = 1.2                # ability above this counts half
+TOP_CAP = 1.35               # ability above this counts half
 # How hard each GA's CLOs are, relative to the course: analysis and design are where
 # students struggle most; teamwork, ethics and communication tasks score higher.
 GA_ADJ = {1: -0.02, 2: -0.04, 3: -0.06, 4: -0.05, 5: -0.03, 6: 0.03, 7: 0.02, 8: 0.02, 9: 0.03, 10: -0.04}
@@ -92,6 +92,31 @@ MISS_SLOPE = 3.5         # strong students almost never miss one
 P_BAD_CLO = 0.15
 BAD_CLO_DROP = 0.6
 RETAKE_BONUS = {1: 0.0, 2: 0.6, 3: 1.0, 4: 1.2}
+# GAs students don't get. In each section, the chance that a student doesn't get a GA's
+# topics comes from how hard the GA is department-wide, the programme's known weak GAs
+# and lasting programme, course and section effects; weaker students miss it more often,
+# a GA carrying most of the course's marks is never missed alone, and labs less often. A student
+# who misses it scores just under half on most of its questions (applied after the cap
+# at full marks, so it shows even for strong students) and makes the marks up on the
+# course's other questions, so totals and grades don't move. This is what leaves GAs
+# unattained in courses and programmes.
+# Department-wide: design (GA3), investigation (GA4) and life-long learning (GA10) are
+# hardest; modern tools and teamwork easiest.
+GAP_BASE = {1: 0.35, 2: 0.35, 3: 0.82, 4: 0.70, 5: 0.23, 6: 0.18, 7: 0.59, 8: 0.59, 9: 0.35, 10: 0.94}
+# Each programme's known weak GAs. One GA of each pair a course assesses together
+# (GA8/GA9, GA7/GA10, GA2/GA3) so the weakness shows against the other.
+PROG_GA_WEAK = {'BSCS': {3: 0.585, 8: 0.70, 10: 0.35},
+                'BSAI': {1: 0.45, 4: 0.65, 9: 1.3},
+                'BSSE': {2: 1.0, 8: 0.95, 10: 0.35}}
+PROG_GA_SD = 0.05
+COURSE_GA_SD = 0.18
+SECTION_GA_SD = 0.10
+GAP_ABIL = 0.9               # the chance scales by exp(-GAP_ABIL x ability): top students rarely miss a GA
+GAP_HIT = 0.85               # share of the GA's questions a student who missed it gets wrong
+GAP_KEEP = (0.35, 0.49)      # ... scoring this fraction of what they would have
+GAP_SHARE_CAP = 0.6          # a GA carrying more of the course's marks than this is the course itself: never missed alone
+GAP_LAB = 0.4                # labs: hands-on work, GAs are missed less often
+GAP_COMP = 1.0               # share of the lost marks made up on the course's other questions
 
 # Academic probation: a CGPA below 2.00 limits the next term to 15 credit hours,
 # with up to 3 retakes taken first to clear the backlog. Otherwise 21 and 2.
@@ -580,6 +605,12 @@ class Simulation:
             _b = sum(bad_eff[c] * clo_share[c] for c in clo_share) / tot_share
             for c in clo_share:
                 clo_eff[c] += bad_eff[c] - _b
+        ga_share = defaultdict(float)
+        for c, g in clo_ga.items():
+            ga_share[g] += clo_share[c] / tot_share
+        lab_factor = GAP_LAB if o['is_lab'] else 1.0
+        gap = {g: p * lab_factor for g, p in self._ga_gap(off, clo_ga).items() if ga_share[g] <= GAP_SHARE_CAP}
+        gap_rng = R('ga-gap', t, code, prog)
         q_eff = {}
         for u in off['units']:
             for q in u['questions']:
@@ -616,7 +647,16 @@ class Simulation:
                 if any(miss.values()) and not all(miss.values()):
                     mmean = sum(miss[c] * clo_share[c] for c in clo_share) / tot_share
                     sclo = {c: sclo[c] + miss[c] - mmean for c in sclo}
-            marks = {}
+            # GAs a student doesn't get in a course: at most half of its marks between them,
+            # so the rest of the course can make up for them.
+            abil_factor = math.exp(-GAP_ABIL * a)
+            drawn = [g for g, p in gap.items() if gap_rng.random() < min(0.95, p * abil_factor)]
+            gap_rng.shuffle(drawn)
+            gap_missed = set()
+            for g in drawn:
+                if sum(ga_share[x] for x in gap_missed) + ga_share[g] <= GAP_SHARE_CAP:
+                    gap_missed.add(g)
+            marks, scores, lost, room = {}, {}, 0.0, []
             for u in off['units']:
                 if st == 'withdrawn' and u['date'] >= off['mid_start']:
                     continue
@@ -634,11 +674,50 @@ class Simulation:
                     f = (mean + MEAN_SHIFT + diff + bloom + tch.leniency + off_eff + clo_eff[q['clo']]
                          + q_eff[q['qid']] + sclo[q['clo']] + abil + unit_noise + rng.gauss(0, QUESTION_SD * s.cons))
                     f = min(1.0, max(0.0, f))
-                    marks[q['qid']] = min(q['marks'], max(0.0, round(f * q['marks'] * 2) / 2))
+                    w = q['marks'] * u['pct'] / u['total'] / u['units']
+                    if gap_missed and clo_ga[q['clo']] in gap_missed:
+                        if gap_rng.random() < GAP_HIT:
+                            missed_f = f * gap_rng.uniform(*GAP_KEEP)
+                            lost += (f - missed_f) * w
+                            f = missed_f
+                    elif gap_missed:
+                        room.append((q['qid'], w))
+                    scores[q['qid']] = (f, q['marks'])
+            if lost and room:
+                # Made up on the other questions, in proportion to the room left on each.
+                head = sum((1.0 - scores[qid][0]) * w for qid, w in room)
+                if head > 0:
+                    k = min(1.0, GAP_COMP * lost / head)
+                    for qid, _w in room:
+                        f, mx = scores[qid]
+                        scores[qid] = (f + (1.0 - f) * k, mx)
+            for qid, (f, mx) in scores.items():
+                marks[qid] = min(mx, max(0.0, round(f * mx * 2) / 2))
             if theory and not st and rng.random() < P_SKIP_LAST:
                 marks[final_unit['questions'][-1]['qid']] = 0.0
             off['marks'][s.reg] = marks
         self._avoid_empty_units(off)
+
+    def _lasting_ga(self, kind, key):
+        cache = self.__dict__.setdefault('_lasting', {})
+        if (kind, key) not in cache:
+            grng = R(kind, key)
+            cache[(kind, key)] = {g: grng.gauss(0, 1) for g in range(1, 11)}
+        return cache[(kind, key)]
+
+    def _ga_gap(self, off, clo_ga):
+        """{GA: chance a student of this section doesn't get it}, for sections with 2+ GAs."""
+        gas = set(clo_ga.values())
+        if len(gas) < 2:
+            return {}
+        prog, code = off['prog'], off['code']
+        weak = PROG_GA_WEAK.get(prog, {})
+        pg, cg = self._lasting_ga('prog-ga', prog), self._lasting_ga('course-ga', code)
+        srng = R('section-ga', off['t'], code, prog)
+        sg = {g: srng.gauss(0, 1) for g in range(1, 11)}
+        gap = {g: GAP_BASE[g] + weak.get(g, 0.0) + PROG_GA_SD * pg[g] + COURSE_GA_SD * cg[g] + SECTION_GA_SD * sg[g]
+               for g in sorted(gas)}
+        return {g: p for g, p in gap.items() if p > 0}
 
     def _avoid_empty_units(self, off):
         """A unit where no regular student scored above 0 is flagged by the app; never happens in practice."""

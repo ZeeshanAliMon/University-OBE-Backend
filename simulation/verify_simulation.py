@@ -145,10 +145,12 @@ def main():
                 bad.append(f'{ic.frontend_id} {q.frontend_id}: category/unit mismatch')
             if len(q.mapped_clos) != 1 or q.mapped_clos[0] not in cl or q.mapped_clos[0] not in ui.mapped_clos:
                 bad.append(f'{ic.frontend_id} {q.question_name[:40]}: mapped_clos {q.mapped_clos} / unit {ui.mapped_clos}')
-            if generic.match(q.question_name.strip()) or q.question_name in seen or len(q.question_name) > 200:
-                bad.append(f'{ic.frontend_id}: bad name {q.question_name[:60]}')
-            seen.add(q.question_name)
-    check(3, 'Questions: unit link, exactly one valid CLO in the unit blueprint, specific unique names', bad,
+            # Questions are named by their place in the unit (Q1, Q2, ...): unique within it.
+            name = (q.category_name, q.unit_no, q.question_name)
+            if generic.match(q.question_name.strip()) or name in seen or len(q.question_name) > 200:
+                bad.append(f'{ic.frontend_id}: bad name {q.category_name} {q.unit_no} {q.question_name[:60]}')
+            seen.add(name)
+    check(3, 'Questions: unit link, exactly one valid CLO in the unit blueprint, names unique in each unit', bad,
           f'{len(questions)} questions')
 
     bad = []
@@ -698,7 +700,7 @@ def realism(ics, finals, cs_all, clos, q_by_ic, om_by_student, enrol, dropouts, 
         rep(f'  {k:<14}{dist(groups[k])}')
 
     rep('\nCLO attainment per CLO-offering: share of graded students scoring >= 50% on the CLO')
-    rep('  (targets: mostly 65-90%; 8-12% of pairs below 60%; a handful below 50%)')
+    rep("  (targets: most pairs 65-100%; 20-30% below 60%, mostly CLOs of the GAs students don't get)")
     pairs = []
     for ic in ics:
         qs = q_by_ic[ic.pk]
@@ -719,14 +721,25 @@ def realism(ics, finals, cs_all, clos, q_by_ic, om_by_student, enrol, dropouts, 
     for v, ic, cl, n in sorted(pairs, key=lambda p: p[0])[:15]:
         rep(f'    {v:5.1f}%  {ic.code:<8}{ic.program.code}  {ic.academic_year:<12}{cl.code}  n={n:<3} {cl.description[:60]}')
 
-    rep('\nGA attainment per program (program GA report: average of course scores)')
+    rep('\nGA attainment per program, all terms (program GA report: share of the mapped courses that attain')
+    rep('  the GA, attained at 50%; targets: 2-3 GAs unattained per program, a few borderline)')
     for prog, vals_ in LIVE.get('ga', []):
-        rep(f'  {prog.upper()}: ' + ' '.join(f'GA{k}:{v:.0f}' for k, v in sorted(vals_.items(), key=lambda kv: int(kv[0]))))
-    rep('GA attainment per batch (batch GA report, average of students\' overall GA percent)')
+        un = sorted((k for k, v in vals_.items() if v < ATTAINMENT_THRESHOLD), key=int)
+        rep(f'  {prog.upper()}: ' + ' '.join(f'GA{k}:{v:.0f}' for k, v in sorted(vals_.items(), key=lambda kv: int(kv[0])))
+            + f'   unattained: {", ".join("GA" + k for k in un) or "none"}')
     from rest_framework.test import APIClient
     from core.models import User
     c = APIClient()
     c.force_authenticate(User.objects.get(email='qa@test.com'))
+    rep('GA unattained per program and term (program GA report with the Term filter; target: 1-4 in most terms)')
+    for prog in ['bscs', 'bsai', 'bsse']:
+        cells = []
+        for t in range(len(TERMS)):
+            d = c.get('/api/reports/program-ga-attainment/', {'programId': prog, 'term': term_label(t)}).json()
+            un = sum(1 for a in d['attributes'] if not a['kpiMet'])
+            cells.append(f'{sc.term_code(t)} {un}/{len(d["attributes"])}')
+        rep(f'  {prog.upper()}: ' + '  '.join(cells))
+    rep("GA attainment per batch (batch GA report: share of the batch's students who attain the GA)")
     for prog in ['bscs', 'bsai', 'bsse']:
         for t in range(len(TERMS)):
             b = sc.term_code(t).lower()
