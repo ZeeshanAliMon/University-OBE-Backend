@@ -478,6 +478,15 @@ class AuditRegressionTests(TestCase):
         self.assertEqual(ga['averageAttainment'], 100.0)
         self.assertEqual(ga['contributingCourses'][0]['code'], 'CS12')
 
+    def test_program_ga_term_filter(self):
+        url = '/api/reports/program-ga-attainment/?programId=cs'
+        self.assertEqual(self.client_for(self.qa).get(url + '&termsOnly=1').data['terms'], ['Fall-2024'])
+        r = self.client_for(self.qa).get(url + '&term=Fall-2024').data
+        self.assertEqual((r['term'], [a['id'] for a in r['attributes']]), ('Fall-2024', ['CS1']))
+        self.assertEqual(r['attributes'][0]['averageAttainment'], 100.0)
+        # No course of the programme was taught in Spring-2023: no GA has a result for that term.
+        self.assertEqual(self.client_for(self.qa).get(url + '&term=Spring-2023').data['attributes'], [])
+
     def test_student_courses_include_ga_by_questions(self):
         from core.models import Student
         su = User.objects.create(username='s@x.com', email='s@x.com', role='student')

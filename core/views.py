@@ -2503,7 +2503,11 @@ def _clo_attainments_for_student(course_student, questions_qs):
 
 class ProgramGAAttainmentView(APIView):
     """
-    GET /api/reports/program-ga-attainment/?programId=bscs
+    GET /api/reports/program-ga-attainment/?programId=bscs[&term=Fall-2025][&semester=3rd]
+    GET /api/reports/program-ga-attainment/?programId=bscs&termsOnly=1 -> {"terms": [...]}
+
+    ?term limits the report to the courses taught in that term (one exam, every
+    batch); ?semester to one curriculum semester's courses. They combine.
     Response shape (matches frontend contract):
     {
       "programId": "bscs",
@@ -2544,9 +2548,16 @@ class ProgramGAAttainmentView(APIView):
         # A course's score is the percentage of its students who attain the GA
         # (by questions passed); the GA's result is the average of its course
         # scores; the KPI is the share of mapped courses that attain it.
-        # ?semester=3rd limits the report to that curriculum semester's courses.
+        # ?semester=3rd limits the report to that curriculum semester's courses,
+        # ?term=Fall-2025 to the courses taught in that term.
         semester = request.query_params.get('semester', '').strip()
+        term = request.query_params.get('term', '').strip()
         offerings = _program_offerings(program)
+        terms = sorted({t for t in offerings.values_list('academic_year', flat=True) if t}, key=_term_sort_key)
+        if request.query_params.get('termsOnly'):
+            return Response({'programId': program.code.lower(), 'terms': terms})
+        if term:
+            offerings = offerings.filter(academic_year__iexact=term)
         if semester:
             offerings = _offerings_in_semester(offerings, program, semester)
         best, titles = _course_ga_best(offerings)
@@ -2556,8 +2567,8 @@ class ProgramGAAttainmentView(APIView):
         attributes = []
         for ga in gas:
             contributing = ga_courses.get(ga.ga_id, [])
-            if semester and not contributing:
-                continue   # no course of this semester assesses the GA
+            if (semester or term) and not contributing:
+                continue   # no course of this semester / term assesses the GA
             summary = _direct_ga_summary(contributing)
             attributes.append({
                 'id':                  ga.ga_id,
@@ -2575,6 +2586,8 @@ class ProgramGAAttainmentView(APIView):
             'departmentName':     program.department.name,
             'studentCount':       len(program_reg_nos),
             'semester':           semester or None,
+            'term':               term or None,
+            'terms':              terms,
             'attainmentThreshold': ATTAINMENT_THRESHOLD,
             'attributes':         attributes,
         })
