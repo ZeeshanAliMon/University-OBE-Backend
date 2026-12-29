@@ -24,7 +24,7 @@ from .models      import (
     OBEQuestion, CourseStudent, StudentMark, OBEStudentMark,
     InstructorProfile, QAProfile, Student,
     AdmissionProfile, DeptAdminProfile, CourseAssignment,
-    SemesterPlan, AdmissionStudent, FinalResult,
+    SemesterPlan, AdmissionStudent, FinalResult, SurveyResponse,
     admission_term_index, current_term_index, semester_label, term_index,
 )
 from .serializers import (
@@ -36,7 +36,8 @@ from .serializers import (
     CourseWriteSerializer, CLOWriteSerializer,
     TeacherWriteSerializer, StudentWriteSerializer,
 )
-from .surveys import SURVEY_KPI, batch_code, batch_graduation_year, batch_sort_key, graduation_years, indirect_ga, indirect_po
+from .surveys import GA_FORMS, SURVEY_KPI, batch_code, batch_graduation_year, batch_sort_key, graduation_years, indirect_ga, indirect_po
+from .survey_views import _scoped_program
 from .permissions import IsQA, IsQAOrReadOnly, IsInstructor, IsAdmission, IsDeptAdmin, IsDeptAdminOrQA, IsStaffReport, IsInstructorOrStaffReport
 
 logger = logging.getLogger(__name__)
@@ -2481,22 +2482,41 @@ def _student_total_percentage(course_student) -> float:
     return round(_sheet_course_total(course_student)['total'], 2)
 
 
+def _clo_attempts(questions):
+    """
+    {clo: [((category, unit no), [questions]), ...]}: a student's attempts at
+    each CLO. An attempt is one assessment (Quiz 1, the Mid Term) with questions
+    mapped to the CLO; only those questions count in it.
+    """
+    out = {}
+    for q in questions:
+        for clo in (q.mapped_clos or []):
+            out.setdefault(clo, {}).setdefault((q.category_name, q.unit_no), []).append(q)
+    return {clo: list(units.items()) for clo, units in out.items()}
+
+
+def _attempt_percents(marks, attempts):
+    """The percentage scored in each attempt; None where its questions carry no marks. marks = {question pk: score}."""
+    out = []
+    for _unit, questions in attempts:
+        maximum = sum(q.max_marks for q in questions)
+        out.append(sum(marks.get(q.pk, 0.0) for q in questions) / maximum * 100 if maximum > 0 else None)
+    return out
+
+
+def _clo_average(marks, attempts):
+    """
+    A student's score on a CLO by the framework's KPI: the average of the
+    percentages scored in all attempts. The student attains it at ATTAINMENT_THRESHOLD.
+    """
+    percents = [p for p in _attempt_percents(marks, attempts) if p is not None]
+    return round(sum(percents) / len(percents), 2) if percents else 0.0
+
+
 def _clo_attainments_for_student(course_student, questions_qs):
     """Returns dict: { 'CLO-1': percentage_float, ... }"""
-    obe_marks = {m.question_id: m.score for m in course_student.obe_marks.all()}
-    clo_scores = {}
-    clo_max    = {}
-    for q in questions_qs:
-        score = obe_marks.get(q.pk, 0.0)
-        for clo in q.mapped_clos:
-            clo_scores.setdefault(clo, []).append(score)
-            clo_max.setdefault(clo,   []).append(q.max_marks)
-    result = {}
-    for clo in clo_scores:
-        total_score = sum(clo_scores[clo])
-        total_max   = sum(clo_max[clo])
-        result[clo] = round((total_score / total_max * 100) if total_max > 0 else 0.0, 2)
-    return result
+    marks = {m.question_id: m.score for m in course_student.obe_marks.all()}
+    return {clo: _clo_average(marks, attempts) for clo, attempts in _clo_attempts(questions_qs).items()}
 
 
 # ── 1. Program GA Attainment ──────────────────────────────────────────────────
@@ -4121,15 +4141,14 @@ class POAttainmentView(APIView):
 def _clo_cqi_courses(offerings, semester_of):
     """
     CLO CQI rows for course offerings: per offering, how many students passed
-    and failed each CLO (attainment on its mapped questions >= ATTAINMENT_THRESHOLD).
+    and failed each CLO (average of all attempts >= ATTAINMENT_THRESHOLD).
     offerings need instructor__user, program, clos, obe_questions and students loaded.
     """
-    # One query for every mark of every offering: { (student_pk, question_pk): score }
+    # One query for every mark of every offering: { student_pk: { question_pk: score } }
     all_question_ids = [q.pk for ic in offerings for q in ic.obe_questions.all()]
-    score_of = {
-        (m.student_id, m.question_id): m.score
-        for m in OBEStudentMark.objects.filter(question_id__in=all_question_ids).exclude(student__result_status='withdrawn')
-    }
+    marks_of = {}
+    for m in OBEStudentMark.objects.filter(question_id__in=all_question_ids).exclude(student__result_status='withdrawn'):
+        marks_of.setdefault(m.student_id, {})[m.question_id] = m.score
 
     def natural_key(code):
         return [int(t) if t.isdigit() else t for t in re.split(r'(\d+)', str(code))]
@@ -4144,19 +4163,17 @@ def _clo_cqi_courses(offerings, semester_of):
         for q in questions:
             clo_codes.update(q.mapped_clos or [])
 
-        has_data = bool(questions) and any(
-            (st.pk, q.pk) in score_of for st in students for q in questions
-        )
+        has_data = any(marks_of.get(st.pk) for st in students)
+        attempts_of = _clo_attempts(questions)
 
         clos_data = []
         for code in sorted(clo_codes, key=natural_key):
-            clo_qs = [q for q in questions if code in (q.mapped_clos or [])]
-            total_max = sum(q.max_marks for q in clo_qs)
+            attempts = attempts_of.get(code, [])
+            assessed = any(q.max_marks > 0 for _unit, qs in attempts for q in qs)
             passed = failed = 0
-            if total_max > 0:
+            if assessed:
                 for st in students:
-                    obtained = sum(score_of.get((st.pk, q.pk), 0.0) for q in clo_qs)
-                    if obtained / total_max * 100 >= ATTAINMENT_THRESHOLD:
+                    if _clo_average(marks_of.get(st.pk, {}), attempts) >= ATTAINMENT_THRESHOLD:
                         passed += 1
                     else:
                         failed += 1
@@ -4165,7 +4182,7 @@ def _clo_cqi_courses(offerings, semester_of):
                 'description': descriptions.get(code, ''),
                 'passed':      passed,
                 'failed':      failed,
-                'assessed':    total_max > 0,
+                'assessed':    assessed,
             })
 
         user = ic.instructor.user
@@ -4192,8 +4209,8 @@ class CLOCQIReportView(APIView):
 
     CLO CQI (Continuous Quality Improvement) report — instructor-wise.
     One entry per course offering with the number of students who passed /
-    failed each CLO (a student passes a CLO when their attainment on the
-    questions mapped to it is >= ATTAINMENT_THRESHOLD).
+    failed each CLO (a student passes a CLO when the average of their
+    percentages in all attempts at it is >= ATTAINMENT_THRESHOLD).
 
     ?yearsOnly=1 returns just the academic years (for the term picker).
 
@@ -4297,6 +4314,126 @@ class InstructorCQIReportView(APIView):
         })
 
 
+class StudentCLOAttainmentView(APIView):
+    """
+    GET /api/reports/clo-students/?programId=bscs[&academicYear=Fall-2025][&instructorId=3][&courseCode=CMC111][&regNo=...]
+
+    CLO Attainment by Student: one class sheet per course offering, with each
+    student's percentage in every attempt at each CLO and their average, by
+    the same rule as the other CLO reports. Needs an instructor, a course or a student; regNo leaves only that
+    student on the sheets of the courses they took.
+    optionsOnly=1 returns the program's terms, offerings and students for the
+    filters. QA and admins of the program's department only.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request):
+        params = {k: request.query_params.get(k, '').strip()
+                  for k in ('programId', 'academicYear', 'instructorId', 'courseCode', 'regNo')}
+        if not params['programId']:
+            return Response({'error': 'programId is required'}, status=status.HTTP_400_BAD_REQUEST)
+        program = _scoped_program(request, params['programId'])
+        if not program:
+            return Response({'error': f'Program "{params["programId"]}" not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        qs = _report_offerings(InstructorCourse.objects.filter(program=program)).select_related('instructor__user')
+
+        def header(ic):
+            return {
+                'id':           ic.pk,
+                'academicYear': ic.academic_year,
+                'instructorId': ic.instructor_id,
+                'instructor':   ic.instructor.user.get_full_name() or ic.instructor.user.username,
+                'courseCode':   ic.code.strip().upper(),
+                'courseTitle':  ic.title,
+            }
+
+        def in_order(offerings):
+            return sorted(offerings, key=lambda ic: (_term_sort_key(ic.academic_year), ic.code, ic.pk))
+
+        if request.query_params.get('optionsOnly'):
+            names, offerings = {}, []
+            for ic in in_order(qs.prefetch_related('students')):
+                roster = _graded_students(ic)
+                if not roster:
+                    continue
+                names.update({_reg_key(s.reg_no): s.name for s in roster})
+                offerings.append({**header(ic), 'regNos': [_reg_key(s.reg_no) for s in roster]})
+            terms = sorted({o['academicYear'] for o in offerings if o['academicYear']}, key=_term_sort_key)
+            return Response({'terms': terms, 'offerings': offerings, 'students': names})
+
+        if not (params['instructorId'] or params['courseCode'] or params['regNo']):
+            return Response({'error': 'Select an instructor, a course or a student.'}, status=status.HTTP_400_BAD_REQUEST)
+        if params['instructorId'] and not params['instructorId'].isdigit():
+            return Response({'error': 'instructorId must be a number'}, status=status.HTTP_400_BAD_REQUEST)
+        if params['academicYear']:
+            qs = qs.filter(academic_year__iexact=params['academicYear'])
+        if params['instructorId']:
+            qs = qs.filter(instructor_id=int(params['instructorId']))
+        if params['courseCode']:
+            qs = qs.filter(code__iexact=params['courseCode'])
+        reg_no = _reg_key(params['regNo'])
+        if reg_no:
+            qs = qs.filter(students__reg_no__iexact=reg_no).distinct()
+
+        student = None
+        offerings = []
+        for ic in in_order(qs.prefetch_related('students__obe_marks', 'obe_questions', 'clos__mapped_ga')):
+            roster = [s for s in _graded_students(ic) if not reg_no or _reg_key(s.reg_no) == reg_no]
+            if not roster:
+                continue
+            if reg_no:
+                student = {'regNo': reg_no, 'name': roster[0].name}
+            questions = list(ic.obe_questions.all())
+            scores = [(s, _clo_attainments_for_student(s, questions)) for s in roster]
+            attempts_of = _clo_attempts(questions)
+            units = {}
+            for q in questions:
+                units.setdefault(q.category_name, set()).add(q.unit_no)
+            marks_of = {s.pk: {m.question_id: m.score for m in s.obe_marks.all()} for s in roster}
+            own = {c.code: c for c in ic.clos.all()}
+            codes = sorted(set(own) | {clo for q in questions for clo in q.mapped_clos},
+                           key=CourseGAStudentAttainmentView._ga_sort_key)
+            clos = []
+            for code in codes:
+                question_count = sum(1 for q in questions if code in q.mapped_clos)
+                attained = sum(1 for _s, clo in scores if clo.get(code, 0) >= ATTAINMENT_THRESHOLD)
+                clo = own.get(code)
+                clos.append({
+                    'code':             code,
+                    'description':      clo.description if clo else '',
+                    'gaId':             clo.mapped_ga.ga_id if clo and clo.mapped_ga else '',
+                    'questionCount':    question_count,
+                    # unitNo only where the category has several (Quiz 1, Quiz 2)
+                    'attempts':         [{'category': cat, 'unitNo': no if len(units[cat]) > 1 else None}
+                                         for (cat, no), _qs in attempts_of.get(code, [])],
+                    'studentsAttained': attained,
+                    'percentAttained':  round(attained / len(roster) * 100, 2) if question_count else None,
+                })
+            offerings.append({
+                **header(ic),
+                'status':       ic.status,
+                'studentCount': len(roster),
+                'clos':         clos,
+                'students':     [{'regNo': s.reg_no, 'name': s.name, 'clos': {code: clo.get(code) for code in codes},
+                                  'attempts': {code: [None if p is None else round(p, 2) for p in
+                                                      _attempt_percents(marks_of[s.pk], attempts_of.get(code, []))]
+                                               for code in codes}}
+                                 for s, clo in scores],
+            })
+
+        return Response({
+            'programId':           program.code.lower(),
+            'programName':         program.name,
+            'programCode':         program.code.upper(),
+            'departmentName':      program.department.name,
+            'attainmentThreshold': ATTAINMENT_THRESHOLD,
+            'filters':             {k: params[k] for k in ('academicYear', 'instructorId', 'courseCode', 'regNo')},
+            'student':             student,
+            'offerings':           offerings,
+        })
+
+
 class AtRiskStudentsView(APIView):
     """
     GET /api/reports/at-risk-students/?programId=bscs&semester=6th
@@ -4332,20 +4469,11 @@ class AtRiskStudentsView(APIView):
         student_failures = {}
 
         for ic in ic_qs.prefetch_related(_marks_with_question(), 'clos', 'obe_questions'):
-            # Build mark lookup dict once per course — avoids N×M×P×Q DB queries
-            # Structure: { (student_pk, question_pk): score }
             all_questions = list(ic.obe_questions.all())
-            mark_lookup   = {}
-            for student in ic.students.all():
-                for obe_mark in student.obe_marks.all():
-                    mark_lookup[(student.pk, obe_mark.question_id)] = obe_mark.score
-
             for student in _graded_students(ic):
+                percents = _clo_attainments_for_student(student, all_questions)
                 for clo in ic.clos.all():
-                    questions = [q for q in all_questions if clo.code in (q.mapped_clos or [])]
-                    total_p   = sum(q.max_marks for q in questions)
-                    total_o   = sum(mark_lookup.get((student.pk, q.pk), 0) for q in questions)
-                    pct       = round(total_o / total_p * 100, 1) if total_p > 0 else 0
+                    pct = round(percents.get(clo.code, 0), 2)
 
                     if pct < ATTAINMENT_THRESHOLD:
                         key = student.reg_no
@@ -4449,6 +4577,91 @@ class CohortLevelGAView(APIView):
             'studentCount':        len(reg_nos),
             'responseCounts':      response_counts,
             'attainmentThreshold': ATTAINMENT_THRESHOLD,
+            'attributes':          attributes,
+        })
+
+
+class IndirectGAView(APIView):
+    """
+    GET /api/reports/indirect-ga/?programId=bscs[&survey=exit][&year=2026][&batch=SP23|all][&optionsOnly=1]
+
+    Indirect Assessment of GA: the internship and exit survey results per GA,
+    with the questions behind them but no comments or individual responses.
+    Without a batch it covers the graduated batches, so both surveys over all
+    years give the indirect result of Cohort Level GA. optionsOnly returns just
+    the years and batches the surveys have.
+    Survey data, so QA and admins of the program's department only.
+    """
+    permission_classes = [IsDeptAdminOrQA]
+
+    def get(self, request):
+        program_id = request.query_params.get('programId', '').strip()
+        if not program_id:
+            return Response({'error': 'programId is required'}, status=status.HTTP_400_BAD_REQUEST)
+        program = _scoped_program(request, program_id)
+        if not program:
+            return Response({'error': f'Program "{program_id}" not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        survey = request.query_params.get('survey', '').strip()
+        if survey and survey not in GA_FORMS:
+            return Response({'error': 'survey must be internship or exit'}, status=status.HTTP_400_BAD_REQUEST)
+        year = request.query_params.get('year', '').strip()
+        if year and not year.isdigit():
+            return Response({'error': 'year must be a number'}, status=status.HTTP_400_BAD_REQUEST)
+        batch = request.query_params.get('batch', '').strip()
+        if batch and batch != 'all' and not batch_code(batch):
+            return Response({'error': 'batch must be a batch such as SP23, or all'}, status=status.HTTP_400_BAD_REQUEST)
+
+        forms = (survey,) if survey else GA_FORMS
+        responses = SurveyResponse.objects.filter(program=program, upload__form_type__in=forms)
+        options = {
+            'years':   sorted(set(responses.values_list('year', flat=True))),
+            'batches': sorted(set(responses.exclude(batch='').values_list('batch', flat=True)), key=batch_sort_key),
+        }
+        if request.query_params.get('optionsOnly'):
+            return Response(options)
+
+        if batch == 'all':
+            scope, batches = 'all', None
+        elif batch:
+            scope, batches = 'batch', [batch_code(batch)]
+        else:
+            scope, batches = 'graduated', sorted(_graduated_batches(program), key=batch_sort_key)
+        results, response_counts = indirect_ga(program, batches=batches, year=int(year) if year else None, forms=forms)
+
+        gas = sorted(
+            GraduateAttribute.objects.filter(
+                models.Q(department=program.department, program__isnull=True) | models.Q(program=program)),
+            key=lambda g: CourseGAStudentAttainmentView._ga_sort_key(g.ga_id),
+        )
+        attributes = []
+        for ga in gas:
+            row = results.get(ga.ga_id, {})
+            attributes.append({
+                'id':             ga.ga_id,
+                'title':          ga.name,
+                'internship':     row['internship']['percent'] if 'internship' in row else None,
+                'exit':           row['exit']['percent'] if 'exit' in row else None,
+                'indirect':       row.get('indirect'),
+                'indirectKpiMet': 'indirect' in row and row['indirect'] >= SURVEY_KPI,
+                'questions':      [{'formType': f, 'questionNo': q['questionNo'], 'text': q['text'],
+                                    'percent': q['percent'], 'kpiMet': q['kpiMet']}
+                                   for f in forms if f in row for q in row[f]['questions']],
+            })
+
+        return Response({
+            'programId':           program.code.lower(),
+            'programName':         program.name,
+            'programCode':         program.code.upper(),
+            'departmentName':      program.department.name,
+            'surveys':             list(forms),
+            'year':                int(year) if year else None,
+            'batchScope':          scope,
+            'batches':             batches or [],
+            'indirectWeight':      100 - program.department.direct_weight,
+            'responseCounts':      response_counts,
+            'attainmentThreshold': SURVEY_KPI,
+            'options':             options,
             'attributes':          attributes,
         })
 
@@ -5365,6 +5578,37 @@ def _finalize_offering(ic, user):
     return results_created
 
 
+def _current_clo_attainments(results):
+    """
+    {result id: its CLO results by the current rule}. Results finalized before
+    the CLO score became the average of all attempts were saved with the old
+    figure, so the percentages are worked out again from the course's marks,
+    which are locked once it is closed. The saved record itself, the grade and
+    the GPA are left as they are.
+    """
+    rows = [r for r in results if r.source_course_id and isinstance(r.clo_attainments, list) and r.clo_attainments]
+    students = {
+        (s.course_id, _reg_key(s.reg_no)): s
+        for s in CourseStudent.objects.filter(
+            course_id__in={r.source_course_id for r in rows}, reg_no__in={r.student_reg_no for r in rows},
+        ).select_related('course').prefetch_related('obe_marks', 'course__obe_questions')
+    }
+    out = {r.pk: r.clo_attainments for r in results}
+    for r in rows:
+        student = students.get((r.source_course_id, _reg_key(r.student_reg_no)))
+        if not student:
+            continue
+        percents = _clo_attainments_for_student(student, student.course.obe_questions.all())
+        out[r.pk] = [
+            {**clo, 'percentage': percents[clo['code']],
+             'attained': percents[clo['code']] >= ATTAINMENT_THRESHOLD,
+             'status': 'Attained' if percents[clo['code']] >= ATTAINMENT_THRESHOLD else 'Not Attained'}
+            if clo.get('code') in percents else clo
+            for clo in r.clo_attainments
+        ]
+    return out
+
+
 class FinalResultsView(APIView):
     """
     GET /api/reports/final-results/?regNo=FA22-BSCS-0012
@@ -5419,6 +5663,8 @@ class FinalResultsView(APIView):
             )
 
         plan_cache = {}
+        rows = list(qs.order_by('-finalized_at'))
+        clo_attainments = _current_clo_attainments(rows)
         results = [{
             'regNo':           r.student_reg_no,
             'studentName':     r.student_name,
@@ -5431,9 +5677,9 @@ class FinalResultsView(APIView):
             'finalPercentage': r.final_percentage,
             'grade':           r.grade_letter,
             'gradePoints':     r.grade_points,
-            'cloAttainments':  r.clo_attainments,
+            'cloAttainments':  clo_attainments[r.pk],
             'finalizedAt':     r.finalized_at,
-        } for r in qs.order_by('-finalized_at')]
+        } for r in rows]
 
         return Response({'results': results, 'count': len(results)})
 

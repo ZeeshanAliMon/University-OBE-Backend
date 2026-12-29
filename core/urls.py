@@ -55,6 +55,8 @@ from .views import (
     AtRiskStudentsView,
     CLOCQIReportView, InstructorCQIReportView,
     CohortLevelGAView,
+    StudentCLOAttainmentView,
+    IndirectGAView,
     CohortLevelPOView,
 )
 from .survey_views import (
@@ -137,7 +139,9 @@ urlpatterns = [
     path('reports/po-attainment/',         POAttainmentView.as_view(),         name='report_po_attainment'),
     path('reports/at-risk-students/',      AtRiskStudentsView.as_view(),       name='report_at_risk_students'),
     path('reports/clo-cqi/',               CLOCQIReportView.as_view(),         name='report_clo_cqi'),
+    path('reports/clo-students/',          StudentCLOAttainmentView.as_view(), name='report_clo_students'),
     path('reports/cohort-ga/',             CohortLevelGAView.as_view(),        name='report_cohort_ga'),
+    path('reports/indirect-ga/',           IndirectGAView.as_view(),           name='report_indirect_ga'),
     path('reports/cohort-po/',             CohortLevelPOView.as_view(),        name='report_cohort_po'),
 
     # Surveys (indirect assessment)

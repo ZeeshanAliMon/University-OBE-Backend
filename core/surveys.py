@@ -289,20 +289,20 @@ def target_results(program, form_type, **filters):
     }, response_count)
 
 
-def indirect_ga(program, batches=None):
+def indirect_ga(program, batches=None, year=None, forms=GA_FORMS):
     """
     {ga_id: {internship, exit, indirect}}: the percentage scoring 3 or above on
     each form, and their average. The two forms count equally; with responses on
-    only one form, that form alone is the indirect figure.
+    only one form, that form alone is the indirect figure. forms limits it to some.
     """
-    results = {f: target_results(program, f, batches=batches) for f in GA_FORMS}
-    counts = {f: results[f][1] for f in GA_FORMS}
+    results = {f: target_results(program, f, batches=batches, year=year) for f in forms}
+    counts = {f: results[f][1] for f in forms}
     out = {}
-    for f in GA_FORMS:
+    for f in forms:
         for ga_id, r in results[f][0].items():
             out.setdefault(ga_id, {})[f] = r
     for row in out.values():
-        values = [row[f]['percent'] for f in GA_FORMS if f in row]
+        values = [row[f]['percent'] for f in forms if f in row]
         row['indirect'] = round(sum(values) / len(values), 2)
     return out, counts
 

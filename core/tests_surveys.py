@@ -163,6 +163,93 @@ class DirectAssessmentTests(AttainmentBase):
         self.assertEqual(r.data['studentCount'], 0)
 
 
+class StudentCLOReportTests(AttainmentBase):
+    path = '/api/reports/clo-students/?programId=BSCS'
+
+    def test_class_sheets_follow_the_filters(self):
+        c1 = self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 40})
+        self.offering('C2', 'Spring-2025', {'SP23-BSCS-001': 50})
+        other = InstructorProfile.objects.create(
+            user=User.objects.create(username='t2@x.com', email='t2@x.com', role='instructor'),
+            employee_id='T2', department=self.dept)
+        c3 = self.offering('C3', 'Spring-2025', {'SP23-BSCS-002': 10})
+        InstructorCourse.objects.filter(pk=c3.pk).update(instructor=other)
+        CLO.objects.create(course=c1, code='CLO-2', order=2)    # no questions
+        CourseStudent.objects.create(course=c1, reg_no='SP23-BSCS-003', name='W', result_status='withdrawn')
+        c = self.client_for(self.qa)
+
+        options = c.get(self.path + '&optionsOnly=1').data
+        self.assertEqual(options['terms'], ['Fall-2024', 'Spring-2025'])
+        self.assertEqual([o['courseCode'] for o in options['offerings']], ['C1', 'C2', 'C3'])
+        self.assertEqual(set(options['students']), {'SP23-BSCS-001', 'SP23-BSCS-002'})
+
+        def codes(query):
+            return [o['courseCode'] for o in c.get(self.path + query).data['offerings']]
+
+        self.assertEqual(codes(f'&instructorId={self.teacher.pk}'), ['C1', 'C2'])
+        self.assertEqual(codes(f'&instructorId={self.teacher.pk}&academicYear=Fall-2024'), ['C1'])
+        self.assertEqual(codes(f'&instructorId={other.pk}&courseCode=C1'), [])
+
+        sheet = c.get(self.path + '&courseCode=C1').data['offerings'][0]
+        self.assertEqual([s['clos'] for s in sheet['students']], [{'CLO-1': 90.0, 'CLO-2': None}, {'CLO-1': 40.0, 'CLO-2': None}])
+        self.assertEqual([(x['code'], x['studentsAttained'], x['percentAttained']) for x in sheet['clos']],
+                         [('CLO-1', 1, 50.0), ('CLO-2', 0, None)])
+        # The same share of students as CLO Attainment by Course.
+        course = c.get('/api/reports/course-attainment/?programId=BSCS&courseCode=C1').data['clos'][0]
+        self.assertEqual(sheet['clos'][0]['percentAttained'], course['attainmentPercentage'])
+
+        data = c.get(self.path + '&regNo=sp23-bscs-001').data
+        self.assertEqual(data['student'], {'regNo': 'SP23-BSCS-001', 'name': 'SP23-BSCS-001'})
+        self.assertEqual([(o['courseCode'], len(o['students'])) for o in data['offerings']], [('C1', 1), ('C2', 1)])
+
+    def test_student_kpi_is_the_average_of_all_attempts(self):
+        # Attempts at CLO-1: 90% of 100 marks and 0% of 10. The average is 45, though 90 of 110 marks is 82%.
+        ic = self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90, 'SP23-BSCS-002': 100})
+        for name in ('Q1', 'Q2'):    # two questions of one quiz are one attempt
+            OBEQuestion.objects.create(course=ic, frontend_id=f'quiz-{name}', category_name='Quiz', unit_no=1,
+                                       question_name=name, max_marks=5, mapped_clos=['CLO-1'], order=1)
+        c = self.client_for(self.qa)
+        sheet = c.get(self.path + '&courseCode=C1').data['offerings'][0]
+        self.assertEqual([a['category'] for a in sheet['clos'][0]['attempts']], ['Final', 'Quiz'])
+        self.assertEqual([(s['attempts']['CLO-1'], s['clos']['CLO-1']) for s in sheet['students']],
+                         [([90.0, 0.0], 45.0), ([100.0, 0.0], 50.0)])
+        # One of two students attains it in every CLO report.
+        self.assertEqual(sheet['clos'][0]['studentsAttained'], 1)
+        course = c.get('/api/reports/course-attainment/?programId=BSCS&courseCode=C1').data['clos'][0]
+        self.assertEqual((course['passedCount'], course['totalCount']), (1, 2))
+        summary = c.get('/api/reports/co-attainment-summary/?programId=BSCS').data['courses'][0]['clos'][0]
+        self.assertEqual((summary['studentsAttained'], summary['attainmentPercent']), (1, 50.0))
+        cqi = c.get('/api/reports/clo-cqi/?departmentId=computing&programId=BSCS').data['courses'][0]['clos'][0]
+        self.assertEqual((cqi['passed'], cqi['failed']), (1, 1))
+
+    def test_finalized_results_show_clos_by_the_current_rule(self):
+        ic = self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90})
+        OBEQuestion.objects.create(course=ic, frontend_id='quiz', category_name='Quiz', unit_no=1,
+                                   question_name='Q1', max_marks=10, mapped_clos=['CLO-1'], order=1)
+        saved = [{'code': 'CLO-1', 'description': 'Kept', 'percentage': 81.82, 'attained': True, 'status': 'Attained', 'mappedGA': None}]
+        result = FinalResult.objects.create(
+            student_reg_no='SP23-BSCS-001', student_name='A', course_code='C1', course_title='C1', academic_year='Fall-2024',
+            department=self.dept, program=self.program, credit_hours=3, final_percentage=90, grade_letter='A', grade_points=4,
+            clo_attainments=saved, source_course=ic)
+        row = self.client_for(self.qa).get('/api/reports/final-results/?regNo=SP23-BSCS-001').data['results'][0]
+        self.assertEqual(row['cloAttainments'], [{**saved[0], 'percentage': 45.0, 'attained': False, 'status': 'Not Attained'}])
+        self.assertEqual(row['grade'], 'A')
+        result.refresh_from_db()
+        self.assertEqual(result.clo_attainments, saved)
+
+    def test_access_and_bad_filters(self):
+        self.offering('C1', 'Fall-2024', {'SP23-BSCS-001': 90})
+        c = self.client_for(self.qa)
+        self.assertEqual(c.get(self.path).status_code, 400)
+        self.assertEqual(c.get(self.path + '&instructorId=x').status_code, 400)
+        student = User.objects.create(username='s@x.com', email='s@x.com', role='student')
+        dept = Department.objects.create(dept_id='biz', name='Business')
+        outsider = User.objects.create(username='qa2@x.com', email='qa2@x.com', role='qa')
+        QAProfile.objects.create(user=outsider, employee_id='QA2', department=dept)
+        for user, code in ((student, 403), (self.teacher.user, 403), (outsider, 404), (self.admin, 200)):
+            self.assertEqual(self.client_for(user).get(self.path + '&courseCode=C1').status_code, code)
+
+
 class CohortAndSurveyTests(AttainmentBase):
     def upload(self, form, rows, year=2026, **extra):
         return self.client_for(self.qa).post('/api/surveys/uploads/', {
@@ -207,6 +294,49 @@ class CohortAndSurveyTests(AttainmentBase):
         self.assertEqual(ga['combined'], 55.0)   # 50 x 0.8 + 75 x 0.2
         self.assertTrue(ga['attained'])
         self.assertIsNone(data['attributes'][1]['combined'])   # GA2 has neither
+
+    def test_indirect_ga_filters(self):
+        self.graduate()    # SP23
+        self.map_questions('internship', {'1': 'GA-BSCS-1'})
+        self.map_questions('exit', {'1': 'GA-BSCS-1'})
+        self.upload('internship', [
+            {'program': 'BSCS', 'batch': 'SP23', 'year': 2025, 'ratings': {'1': 5}, 'comment': 'Private remark'},
+            {'program': 'BSCS', 'batch': 'SP23', 'year': 2026, 'ratings': {'1': 1}},
+            {'program': 'BSCS', 'batch': 'FA23', 'year': 2026, 'ratings': {'1': 1}},   # not graduated
+        ], year=None)
+        self.upload('exit', [{'program': 'BSCS', 'batch': 'SP23', 'ratings': {'1': 4}}])
+        c = self.client_for(self.qa)
+        path = '/api/reports/indirect-ga/?programId=BSCS'
+
+        def figures(query=''):
+            r = c.get(path + query)
+            self.assertEqual(r.status_code, 200, r.data)
+            ga = r.data['attributes'][0]
+            return ga['internship'], ga['exit'], ga['indirect']
+
+        # No filters: the graduated batches, the same figures as Cohort Level GA.
+        cohort = c.get('/api/reports/cohort-ga/?programId=BSCS').data['attributes'][0]
+        self.assertEqual(figures(), (50.0, 100.0, 75.0))
+        self.assertEqual(figures(), (cohort['internship'], cohort['exit'], cohort['indirect']))
+        self.assertEqual(figures('&batch=all'), (33.33, 100.0, 66.66))
+        self.assertEqual(figures('&batch=FA23'), (0.0, None, 0.0))
+        self.assertEqual(figures('&year=2025'), (100.0, None, 100.0))
+        self.assertEqual(figures('&survey=exit'), (None, 100.0, 100.0))
+        self.assertEqual(figures('&survey=internship&year=2026&batch=SP23'), (0.0, None, 0.0))
+
+        r = c.get(path)
+        self.assertEqual((r.data['batchScope'], r.data['batches']), ('graduated', ['SP23']))
+        self.assertEqual([(q['formType'], q['questionNo'], q['percent']) for q in r.data['attributes'][0]['questions']],
+                         [('internship', 1, 50.0), ('exit', 1, 100.0)])
+        self.assertNotIn('Private remark', r.content.decode())
+        self.assertEqual(c.get(path + '&optionsOnly=1').data, {'years': [2025, 2026], 'batches': ['SP23', 'FA23']})
+        self.assertEqual(c.get(path + '&survey=exit&optionsOnly=1').data, {'years': [2026], 'batches': ['SP23']})
+        other = Department.objects.create(dept_id='biz', name='Business')
+        outsider = User.objects.create(username='qa2@x.com', email='qa2@x.com', role='qa')
+        QAProfile.objects.create(user=outsider, employee_id='QA2', department=other)
+        self.assertEqual(self.client_for(outsider).get(path).status_code, 404)
+        for bad in ('&survey=alumni', '&year=x', '&batch=x'):
+            self.assertEqual(c.get(path + bad).status_code, 400, bad)
 
     def test_cohort_weights_are_configurable(self):
         self.graduate()    # direct 50
@@ -426,7 +556,8 @@ class CohortAndSurveyTests(AttainmentBase):
     def test_students_and_teachers_cannot_see_survey_data(self):
         self.upload('exit', [{'program': 'BSCS', 'ratings': {'1': 5}}])
         paths = ['/api/surveys/forms/?programId=BSCS', '/api/surveys/uploads/', '/api/surveys/results/?programId=BSCS&formType=exit',
-                 '/api/reports/cohort-ga/?programId=BSCS', '/api/reports/po-attainment/?programId=BSCS']
+                 '/api/reports/cohort-ga/?programId=BSCS', '/api/reports/indirect-ga/?programId=BSCS',
+                 '/api/reports/po-attainment/?programId=BSCS']
         student = User.objects.create(username='s@x.com', email='s@x.com', role='student')
         for user in (student, self.teacher.user):
             for path in paths:
